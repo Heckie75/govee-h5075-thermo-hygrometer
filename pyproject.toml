@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-govee-h5075 = "govee_h5075.cli:main"
+govee-h5075 = "govee_h5075.govee_h5075:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

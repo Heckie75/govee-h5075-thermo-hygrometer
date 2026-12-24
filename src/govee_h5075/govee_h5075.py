@@ -1182,7 +1182,7 @@ def arg_parse(args: 'list[str]') -> dict:
     """Parse command-line arguments."""
 
     parser = argparse.ArgumentParser(
-        prog='govee-h5075.py', description='Shell script in order to request Govee H5075 temperature humidity sensor')
+        prog='govee-h5075', description='CLI for Govee H5074/H5075/H5179 temperature and humidity sensors')
 
     parser.add_argument('-a', '--address', help='MAC address or alias')
     parser.add_argument(

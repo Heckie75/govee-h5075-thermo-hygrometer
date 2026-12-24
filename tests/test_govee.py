@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from govee_h5075 import cli as govee
+from govee_h5075 import govee_h5075 as govee
 
 
 class MeasurementTests(unittest.TestCase):

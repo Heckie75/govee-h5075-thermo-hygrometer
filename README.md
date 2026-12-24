@@ -1,6 +1,7 @@
 # govee-h5075-thermo-hygrometer
 
-Shell script and python lib for Govee H5075 thermometer / hygrometer for Linux, Raspberry Pis and Windows.
+Command-line tool and Python package for Govee H5074, H5075, and H5179
+thermometers and hygrometers on Linux, Raspberry Pi, and Windows.
 
 ## Preconditions
 Install the Python modules [bleak](https://bleak.readthedocs.io/en/latest/) and [pycryptodome](https://pycryptodome.readthedocs.io/en/latest/):
@@ -51,18 +52,24 @@ $ /usr/bin/python3 -c "from Cryptodome.Cipher import AES, ARC4"
 
 The Bluetooth adapter and the BlueZ service must be available before scanning.
 
-The repository keeps application code in `src/govee_h5075/`, tests in `tests/`,
-and `govee-h5075.py` as a compatibility launcher for running directly from a
-checkout.
+The repository keeps application code in `src/govee_h5075/govee_h5075.py` and
+tests in `tests/`. A checkout-local wrapper is available as
+`./govee-h5075.sh`; it forwards all command-line arguments to the packaged CLI.
 
 ## Help
 ```
-$ ./govee-h5075.py --help
-usage: govee-h5075.py [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"]
+$ govee-h5075 --help
+usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"]
                       [--set-humidity-offset <offset>] [--set-temperature-offset <offset>] [-d] [--start <hhh:mm>] [--end <hhh:mm>] [-j]
                       [-l {DEBUG,INFO,WARN,ERROR}]
 
-Shell script in order to request Govee H5075 temperature humidity sensor
+CLI for Govee H5074/H5075/H5179 temperature and humidity sensors
+
+From a checkout, the equivalent command is:
+
+```
+$ ./govee-h5075.sh --help
+```
 
 options:
   -h, --help            show this help message and exit
@@ -92,7 +99,7 @@ options:
 
 Scan for devices for 20 seconds
 ```
-$ ./govee-h5075.py -s
+$ govee-h5075 -s
 MAC-Address/Alias     Device name   Temperature  Dew point  Temperature  Dew point  Rel. humidity  Abs. humidity  Steam pressure  Battery
 A4:C1:38:68:41:23     GVH5075_4123  21.9°C       14.5°C     71.4°F       58.1°F     63.0%          12.2 g/m³      16.5 mbar       96%
 A4:C1:38:5A:20:A1     GVH5075_20A1  22.0°C       13.9°C     71.6°F       57.0°F     60.3%          11.7 g/m³      15.9 mbar       95%
@@ -101,7 +108,7 @@ A4:C1:38:5A:20:A1     GVH5075_20A1  22.0°C       13.9°C     71.6°F       57.0
 
 or even without any parameters:
 ```
-$ ./govee-h5075.py
+$ govee-h5075
 MAC-Address/Alias     Device name   Temperature  Dew point  Temperature  Dew point  Rel. humidity  Abs. humidity  Steam pressure  Battery
 A4:C1:38:5A:20:A1     GVH5075_20A1  22.0°C       13.9°C     71.6°F       57.0°F     60.4%          11.7 g/m³      15.9 mbar       95%
 A4:C1:38:68:41:23     GVH5075_4123  21.9°C       14.5°C     71.4°F       58.1°F     63.0%          12.2 g/m³      16.5 mbar       96%
@@ -128,7 +135,7 @@ Afterwards you'll see the alias if you scan or grab measurements instead of the 
 
 ## Continuously grab measurements from nearby devices
 ```
-$ ./govee-h5075.py -m
+$ govee-h5075 -m
 Timestamp             MAC-Address/Alias     Device name   Temperature  Dew point  Temperature  Dew point  Rel. humidity  Abs. humidity  Steam pressure  Battery
 2023-09-19 13:42:37   Bedroom               GVH5075_4123  22.0°C       14.6°C     71.6°F       58.3°F     63.1%          12.3 g/m³      16.7 mbar       96%
 2023-09-19 13:42:39   Bedroom               GVH5075_4123  21.9°C       14.5°C     71.4°F       58.1°F     63.1%          12.2 g/m³      16.6 mbar       96%
@@ -149,7 +156,7 @@ $ python3 -m unittest discover -s tests -v
 ## Request device information
 
 ```
-$ ./govee-h5075.py -a Bedr -i
+$ govee-h5075 -a Bedr -i
 Devicename:           GVH5075_4123
 Address:              A4:C1:38:68:41:23
 Manufacturer:         GV
@@ -172,7 +179,7 @@ Note: The alias has been used. It works also if you just enter the first letters
 
 If you want to have the result in JSON-format you can call it like this:
 ```
-$ ./govee-h5075.py -a Bedr -j
+$ govee-h5075 -a Bedr -j
 {
   "name": "GVH5075_4123",
   "address": "A4:C1:38:68:41:23",
@@ -218,7 +225,7 @@ H5075, `--start` is the older point in minutes ago and `--end` is the newer
 point. The default range is the last hour.
 
 ```
-$ govee-h5075.py -a Badr --data --start 0:10
+$ govee-h5075 -a Badr --data --start 0:10
 2025-01-05 08:55  19.8°C       8.1°C     67.6°F       46.6°F     46.7%          8.0 g/m³      10.8 mbar
 2025-01-05 08:56  19.8°C       8.1°C     67.6°F       46.6°F     46.7%          8.0 g/m³      10.8 mbar
 2025-01-05 08:57  19.8°C       8.1°C     67.6°F       46.6°F     46.7%          8.0 g/m³      10.8 mbar
@@ -237,7 +244,7 @@ authentication and packet decryption happen automatically.
 
 or in JSON-format:
 ```json
-$ govee-h5075.py -a Bedroom -d --start 0:20 --end 0:10 -j
+$ govee-h5075 -a Bedroom -d --start 0:20 --end 0:10 -j
 [
   {
     "timestamp": "2025-01-05 08:56",
@@ -377,7 +384,7 @@ $ govee-h5075.py -a Bedroom -d --start 0:20 --end 0:10 -j
 or for a Govee H5179
 
 ```
-./govee-h5075.py -a "1C:9F:24:E2:AB:C6" --data --start 0:10
+govee-h5075 -a "1C:9F:24:E2:AB:C6" --data --start 0:10
 
 2025-03-18 18:57  6.4°C       5.3°C     43.5°F       41.5°F     92.7%          6.9 g/m³      8.9 mbar
 2025-03-18 18:56  6.5°C       5.4°C     43.7°F       41.7°F     92.7%          7.0 g/m³      8.9 mbar
@@ -399,14 +406,14 @@ or for a Govee H5179
 ## Configure device
 To configure alarms and offset values type the following:
 ```
-$ ./govee-h5075.py -a Schl --set-humidity-alarm "on 40.0 60.0" --set-temperature-alarm "on 16.0 25.0" --set-humidity-offset 0.0
+$ govee-h5075 -a Schl --set-humidity-alarm "on 40.0 60.0" --set-temperature-alarm "on 16.0 25.0" --set-humidity-offset 0.0
  --set-temperature-offset 0.0
 ```
 
 ## Logging
 If you want to get information about what's going over the air enable logging like this:
 ```
-$ ./govee-h5075.py -a Bedroom --log DEBUG
+$ govee-h5075 -a Bedroom --log DEBUG
 INFO    A4:C1:38:68:41:23: Request to connect
 INFO    A4:C1:38:68:41:23: Successfully connected
 DEBUG   A4:C1:38:68:41:23: Start listening for notifications for device data on UUID 494e5445-4c4c-495f-524f-434b535f2011
