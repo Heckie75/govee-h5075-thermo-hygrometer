@@ -3,23 +3,63 @@
 Shell script and python lib for Govee H5075 thermometer / hygrometer for Linux, Raspberry Pis and Windows.
 
 ## Preconditions
-Install the python module [bleak](https://bleak.readthedocs.io/en/latest/)
+Install the Python modules [bleak](https://bleak.readthedocs.io/en/latest/) and [pycryptodome](https://pycryptodome.readthedocs.io/en/latest/):
 
 ```
-$ pip install bleak
+$ pip install bleak pycryptodome
 ```
 
-or globally for all users (maybe also required on Raspberry Pi OS)
+To install this project and its dependencies from a checkout:
+
 ```
-sudo apt install python3-bleak
+$ python3 -m pip install .
+$ govee-h5075 --help
 ```
+
+For development, use an editable install:
+
+```
+$ python3 -m pip install -e .
+```
+
+For a system-wide Ubuntu/Debian installation, install the Python packages and
+the BlueZ Bluetooth service:
+
+```
+$ sudo apt install python3-bleak python3-pycryptodome bluez
+$ sudo systemctl enable --now bluetooth
+```
+
+On Debian-based systems, `python3-pycryptodome` may expose the `Cryptodome`
+namespace instead of `Crypto`; the script supports both.
+
+## Encrypted firmware
+
+Recent firmware uses an encrypted GATT protocol for device communication and
+historical data. The script detects this automatically, performs the Govee
+authentication handshake, derives a session key, and encrypts subsequent
+packets with AES-128-ECB and RC4. No additional device configuration is
+required.
+
+If the script cannot import the crypto library, verify that
+`python3-pycryptodome` is installed for the same Python interpreter used by
+the script:
+
+```
+$ /usr/bin/python3 -c "from Cryptodome.Cipher import AES, ARC4"
+```
+
+The Bluetooth adapter and the BlueZ service must be available before scanning.
+
+The repository keeps application code in `src/govee_h5075/`, tests in `tests/`,
+and `govee-h5075.py` as a compatibility launcher for running directly from a
+checkout.
 
 ## Help
 ```
 $ ./govee-h5075.py --help
 usage: govee-h5075.py [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"]
                       [--set-humidity-offset <offset>] [--set-temperature-offset <offset>] [-d] [--start <hhh:mm>] [--end <hhh:mm>] [-j]
-                      [--device-type "DeviceType"]
                       [-l {DEBUG,INFO,WARN,ERROR}]
 
 Shell script in order to request Govee H5075 temperature humidity sensor
@@ -96,7 +136,15 @@ Timestamp             MAC-Address/Alias     Device name   Temperature  Dew point
 2023-09-19 13:42:42   Livingroom            GVH5075_20A1  22.0°C       13.9°C     71.6°F       57.0°F     60.3%          11.7 g/m³      15.9 mbar       95%
 ```
 
-End this by pressing CRTL+C.
+End this by pressing CTRL+C.
+
+## Run tests
+
+The test suite does not require Bluetooth hardware:
+
+```
+$ python3 -m unittest discover -s tests -v
+```
 
 ## Request device information
 
@@ -164,6 +212,11 @@ Note: If you want to get device information you can also leave out the '-i' swit
 
 ## Request historical data
 In this example recorded data of the last 10 minutes is requested.
+
+The `--start` and `--end` values are offsets in `hhh:mm` format. For H5074 and
+H5075, `--start` is the older point in minutes ago and `--end` is the newer
+point. The default range is the last hour.
+
 ```
 $ govee-h5075.py -a Badr --data --start 0:10
 2025-01-05 08:55  19.8°C       8.1°C     67.6°F       46.6°F     46.7%          8.0 g/m³      10.8 mbar
@@ -178,6 +231,9 @@ $ govee-h5075.py -a Badr --data --start 0:10
 2025-01-05 09:04  19.9°C       8.1°C     67.8°F       46.6°F     46.5%          8.0 g/m³      10.8 mbar
 2025-01-05 09:05  19.9°C       8.1°C     67.8°F       46.6°F     46.5%          8.0 g/m³      10.8 mbar
 ```
+
+The same command works with sensors using the encrypted firmware; session
+authentication and packet decryption happen automatically.
 
 or in JSON-format:
 ```json
