@@ -891,7 +891,7 @@ class DataControl():
 
         if device_type == "H5179":
             device_category = "H5179"
-        elif device_type in ["H5075", "H5074"]:
+        elif device_type in ["H5075", "H5074", "H5104"]:
             device_category = "H507*"
         else:
             device_category = "H507*"
@@ -944,9 +944,10 @@ class MacAndSerial():
 
 
 class GoveeThermometerHygrometer(BleakClient):
-    """BLE client for Govee H5074, H5075, and H5179 sensors."""
+    """BLE client for Govee H5074, H5075, H5104, and H5179 sensors."""
 
     MAC_PREFIX = ["A4:C1:38:", "1C:9F:24:"]
+    SUPPORTED_NAME_MARKERS = ("H5074", "H5075", "H5104", "H5179")
 
     GOVEE_KEY = b"MakingLifeSmarte"
 
@@ -980,6 +981,37 @@ class GoveeThermometerHygrometer(BleakClient):
     SEND_OFFSET_TEMPERATURE = bytearray([0x33, 0x07])
 
     RECORDS_TX_COMPLETED = bytearray([0xee, 0x01])
+
+    @staticmethod
+    def is_mac_address(label: str) -> bool:
+        """Return whether a label is a complete Bluetooth MAC address."""
+
+        return bool(re.match(
+            r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", label or ""))
+
+    @staticmethod
+    def is_supported_scan_target(address: str, name: str) -> bool:
+        """Return whether an advertisement can be handled by this client."""
+
+        if not name or not address:
+            return False
+        if address.upper()[0:9] in GoveeThermometerHygrometer.MAC_PREFIX:
+            return True
+        name = name.upper()
+        return any(marker in name
+                   for marker in GoveeThermometerHygrometer.SUPPORTED_NAME_MARKERS)
+
+    @staticmethod
+    def decode_h5104_advertisement(
+            manufacturer_data: bytes) -> 'tuple[Measurement, int]':
+        """Decode H5104 packed measurement and battery advertisement data."""
+
+        if len(manufacturer_data) < 6:
+            raise ValueError("H5104 advertisement data is too short")
+        measurement = Measurement.from_bytes(
+            bytes=manufacturer_data[2:5])
+        battery = manufacturer_data[5] & 0x7f
+        return measurement, battery
 
     def __init__(self, address) -> None:
 
@@ -1483,7 +1515,7 @@ class GoveeThermometerHygrometer(BleakClient):
         LOGGER.info(f"{self.address}: received device name: {name}")
 
         self.deviceName = name or self.deviceName
-        if "H5075" in self.deviceName:
+        if "H5075" in self.deviceName or "H5104" in self.deviceName:
             self.manufacturer = name[0:2]
             self.model = name[2:7]
         elif "H5074" in self.deviceName or "H5179" in self.deviceName:
@@ -1661,10 +1693,12 @@ class GoveeThermometerHygrometer(BleakClient):
             if unique is False or device.address not in found_devices:
                 # Only record as found if advertisement has measurement data
                 if 0xec88 in advertising_data.manufacturer_data \
-                        or 0x8801 in advertising_data.manufacturer_data:
+                        or 0x8801 in advertising_data.manufacturer_data \
+                        or 0x0001 in advertising_data.manufacturer_data:
                     found_devices.append(device.address)
                     LOGGER.debug(f"Found {device.address} ({device.name})")
-                if device.name and device.address.upper()[0:9] in GoveeThermometerHygrometer.MAC_PREFIX:
+                if GoveeThermometerHygrometer.is_supported_scan_target(
+                        device.address, device.name):
                     # print (advertising_data)
                     if 0xec88 in advertising_data.manufacturer_data:
                         LOGGER.debug(
@@ -1694,6 +1728,17 @@ class GoveeThermometerHygrometer(BleakClient):
                         LOGGER.debug(f"{device.address}: Decoded battery data("
                                      f"{hex(advertising_data.manufacturer_data[0xec88][4])}) is {battery}%")
 
+                        consumer(device.address, device.name,
+                                 battery, measurement)
+                    elif 0x0001 in advertising_data.manufacturer_data:
+                        mfg_data = advertising_data.manufacturer_data[0x0001]
+                        if len(mfg_data) < 6:
+                            LOGGER.warning(
+                                f"{device.address}: ignoring short H5104 advertisement")
+                            return
+                        measurement, battery = (
+                            GoveeThermometerHygrometer.decode_h5104_advertisement(
+                                mfg_data))
                         consumer(device.address, device.name,
                                  battery, measurement)
                     elif 0x8801 in advertising_data.manufacturer_data:
@@ -1794,7 +1839,8 @@ class Alias():
                     for line in ins:
                         _m = re.match(
                             r"([0-9A-Fa-f:]+) +([^ ]+)( (-?\d+\.\d) (-?\d+\.\d))?$", line)
-                        if _m and _m.groups()[0].upper()[0:9] in GoveeThermometerHygrometer.MAC_PREFIX:
+                        if _m and GoveeThermometerHygrometer.is_mac_address(
+                                _m.groups()[0]):
 
                             alias = _m.groups()[1].strip()
                             humidityOffset = float(_m.groups()[3]) if _m.groups()[
@@ -1811,7 +1857,7 @@ class Alias():
     def resolve(self, label: str) -> str:
         """Resolve a MAC address or alias prefix to a MAC address."""
 
-        if label.upper()[0:9] in GoveeThermometerHygrometer.MAC_PREFIX:
+        if GoveeThermometerHygrometer.is_mac_address(label):
             return label
         else:
             macs = [

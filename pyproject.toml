@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "govee-h5075-thermo-hygrometer"
 version = "0.1.0"
-description = "BLE support for Govee H5074, H5075, and H5179 thermometers"
+description = "BLE support for Govee H5074, H5075, H5104, and H5179 thermometers"
 readme = "README.md"
 requires-python = ">=3.9"
 license = {file = "LICENSE"}
