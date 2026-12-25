@@ -197,6 +197,56 @@ class Measurement():
         }
 
 
+def aggregate_measurements(measurements: 'list[Measurement]', interval_minutes: int) -> 'list[Measurement]':
+    """Average measurements into wall-clock-aligned time buckets.
+
+    Temperature and relative humidity are averaged arithmetically. Derived
+    values are then recalculated from those averages rather than averaged
+    independently.
+    """
+
+    buckets = {}
+    for measurement in measurements:
+        day_start = measurement.timestamp.replace(
+            hour=0, minute=0, second=0, microsecond=0)
+        minutes_since_day_start = int(
+            (measurement.timestamp - day_start).total_seconds() / 60)
+        bucket_start = day_start + timedelta(
+            minutes=(minutes_since_day_start // interval_minutes) * interval_minutes)
+        buckets.setdefault(bucket_start, []).append(measurement)
+
+    aggregated = []
+    for bucket_start, bucket_measurements in sorted(buckets.items()):
+        first = bucket_measurements[0]
+        temperature_offset = first.temperatureOffset
+        humidity_offset = first.humidityOffset
+        temperature = sum(
+            m.temperatureC - m.temperatureOffset for m in bucket_measurements
+        ) / len(bucket_measurements)
+        humidity = sum(
+            m.relHumidity - m.humidityOffset for m in bucket_measurements
+        ) / len(bucket_measurements)
+        aggregated.append(Measurement(
+            timestamp=bucket_start,
+            temperatureC=temperature,
+            relHumidity=humidity,
+            humidityOffset=humidity_offset,
+            temperatureOffset=temperature_offset,
+        ))
+
+    return aggregated
+
+
+def parse_interval(value: str) -> int:
+    """Parse a historical-data interval expressed in five-minute units."""
+
+    interval = int(value)
+    if interval < 5 or interval % 5:
+        raise argparse.ArgumentTypeError(
+            "interval must be a positive multiple of 5 minutes")
+    return interval
+
+
 class Alarm():
     """Alarm configuration with lower and upper thresholds."""
 
@@ -1208,11 +1258,20 @@ def arg_parse(args: 'list[str]') -> dict:
     parser.add_argument(
         '--end', metavar="<hhh:mm>", help='request recorded data to end time expression, e.g. 480:00 (here max. value 20 days)', type=str, default=None)
     parser.add_argument(
+        '-A', '--aggregate', metavar="<minutes>", help='aggregate historical data into aligned arithmetic averages', type=int, choices=[5, 10, 15, 30, 60, 120, 180])
+    parser.add_argument(
+        '-I', '--interval', metavar="<minutes>", help='average historical minute records at this aligned interval (a multiple of 5)', type=parse_interval)
+    parser.add_argument(
         '-j', '--json', help='print in JSON format', action='store_true')
     parser.add_argument(
         '-l', '--log', help='print logging information', choices=MyLogger.NAMES)
 
-    return parser.parse_args(args)
+    parsed = parser.parse_args(args)
+    if parsed.interval and parsed.aggregate:
+        if parsed.aggregate < parsed.interval or parsed.aggregate % parsed.interval:
+            parser.error(
+                "--aggregate must be a multiple of --interval and at least as large")
+    return parsed
 
 
 def scan():
@@ -1383,7 +1442,7 @@ async def configure_device(label: str, humidityAlarm: str = None, temperatureAla
         await device.disconnect()
 
 
-async def recorded_data(label: str, start: str, end: str, _json: bool = False):
+async def recorded_data(label: str, start: str, end: str, _json: bool = False, aggregate: int = None, interval: int = None):
     """Print historical measurements for one sensor."""
 
     def parseTimeStr(s: str) -> int:
@@ -1423,6 +1482,12 @@ async def recorded_data(label: str, start: str, end: str, _json: bool = False):
         await device.requestHumidityOffset()
         await device.requestTemperatureOffset()
         measurements = await device.requestRecordedData(start=starttime, end=endtime, device_type=device_type)
+        if interval:
+            measurements = aggregate_measurements(
+                measurements, interval_minutes=interval)
+        if aggregate:
+            measurements = aggregate_measurements(
+                measurements, interval_minutes=aggregate)
         if _json:
             print(json.dumps([m.to_dict()
                               for m in measurements], indent=2))
@@ -1474,7 +1539,9 @@ def main() -> int:
 
             elif args.data:
                 asyncio.run(recorded_data(label=args.address,
-                            start=args.start, end=args.end, _json=args.json))
+                            start=args.start, end=args.end,
+                            aggregate=args.aggregate, interval=args.interval,
+                            _json=args.json))
 
             else:
                 asyncio.run(device_info(label=args.address, _json=args.json))

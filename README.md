@@ -59,7 +59,7 @@ tests in `tests/`. A checkout-local wrapper is available as
 ## Help
 ```
 $ govee-h5075 --help
-usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"]
+usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"] [-A <minutes>] [-I <minutes>]
                       [--set-humidity-offset <offset>] [--set-temperature-offset <offset>] [-d] [--start <hhh:mm>] [--end <hhh:mm>] [-j]
                       [-l {DEBUG,INFO,WARN,ERROR}]
 
@@ -238,6 +238,25 @@ $ govee-h5075 -a Badr --data --start 0:10
 2025-01-05 09:04  19.9°C       8.1°C     67.8°F       46.6°F     46.5%          8.0 g/m³      10.8 mbar
 2025-01-05 09:05  19.9°C       8.1°C     67.8°F       46.6°F     46.5%          8.0 g/m³      10.8 mbar
 ```
+
+Use `--aggregate` to combine the minute records into aligned arithmetic
+averages. Supported intervals are 5, 10, 15, 30, 60, 120, and 180 minutes.
+For example, `--aggregate 15` produces buckets aligned to `:00`, `:15`, `:30`,
+and `:45`. Temperature and relative humidity are averaged; derived values such
+as dew point and absolute humidity are recalculated from those averages.
+
+Use `--interval` (or `-I`) to average the minute records at another aligned interval.
+It accepts any positive multiple of 5 minutes, for example:
+
+```
+$ govee-h5075 -a Bedroom --data --start 24:00 --interval 5
+```
+
+The device still transmits the underlying minute records, so `--interval`
+reduces the returned output but does not reduce the Bluetooth transfer time.
+When both options are used, `--aggregate` must be a multiple of
+`--interval` and is applied afterwards. The short option for `--aggregate`
+is `-A`.
 
 The same command works with sensors using the encrypted firmware; session
 authentication and packet decryption happen automatically.

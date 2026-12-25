@@ -12,6 +12,35 @@ from govee_h5075 import govee_h5075 as govee
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_interval_accepts_only_multiples_of_five(self):
+        self.assertEqual(govee.parse_interval("15"), 15)
+        with self.assertRaises(govee.argparse.ArgumentTypeError):
+            govee.parse_interval("7")
+
+    def test_aggregates_measurements_on_aligned_boundaries(self):
+        measurements = [
+            govee.Measurement(
+                govee.datetime(2026, 1, 1, 10, 14), 20.0, 40.0),
+            govee.Measurement(
+                govee.datetime(2026, 1, 1, 10, 16), 22.0, 50.0),
+            govee.Measurement(
+                govee.datetime(2026, 1, 1, 10, 29), 24.0, 60.0),
+        ]
+
+        aggregated = govee.aggregate_measurements(measurements, 15)
+
+        self.assertEqual(
+            [measurement.timestamp for measurement in aggregated],
+            [
+                govee.datetime(2026, 1, 1, 10, 0),
+                govee.datetime(2026, 1, 1, 10, 15),
+            ],
+        )
+        self.assertEqual(aggregated[0].temperatureC, 20.0)
+        self.assertEqual(aggregated[0].relHumidity, 40.0)
+        self.assertEqual(aggregated[1].temperatureC, 23.0)
+        self.assertEqual(aggregated[1].relHumidity, 55.0)
+
     def test_decodes_four_byte_little_endian_measurement(self):
         measurement = govee.Measurement.from_bytes(
             struct.pack("<hh", 2175, 5030),
