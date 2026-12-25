@@ -59,7 +59,7 @@ tests in `tests/`. A checkout-local wrapper is available as
 ## Help
 ```
 $ govee-h5075 --help
-usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"] [-A <minutes>] [-I <minutes>]
+usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"] [-A <minutes>] [-I <minutes>] [--graph [C|F]]
                       [--set-humidity-offset <offset>] [--set-temperature-offset <offset>] [-d] [--start <hhh:mm>] [--end <hhh:mm>] [-j]
                       [-l {DEBUG,INFO,WARN,ERROR}]
 
@@ -257,6 +257,19 @@ reduces the returned output but does not reduce the Bluetooth transfer time.
 When both options are used, `--aggregate` must be a multiple of
 `--interval` and is applied afterwards. The short option for `--aggregate`
 is `-A`.
+
+## Graph historical data
+
+Use `--graph` with `--data` to render temperature, relative humidity, and dew
+point as colored graphs that use the available terminal size:
+
+```
+$ govee-h5075 -a Bedroom --data --start 24:00 --graph
+$ govee-h5075 -a Bedroom --data --start 24:00 --graph F
+```
+
+The default temperature unit is Celsius. Pass `C` or `F` after `--graph` to
+select the unit. Dense data is downsampled to the available terminal width.
 
 The same command works with sensors using the encrypted firmware; session
 authentication and packet decryption happen automatically.

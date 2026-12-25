@@ -1,4 +1,5 @@
 import asyncio
+import re
 import struct
 import sys
 import unittest
@@ -12,6 +13,25 @@ from govee_h5075 import govee_h5075 as govee
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_graph_uses_terminal_dimensions_and_contains_all_metrics(self):
+        measurements = [
+            govee.Measurement(
+                govee.datetime(2026, 1, 1, 10, minute), 20 + minute / 10, 40 + minute)
+            for minute in range(5)
+        ]
+
+        graph = govee.render_graph(measurements, unit="F", width=60, height=18)
+
+        self.assertIn("Temp °F", graph)
+        self.assertIn("Humidity %", graph)
+        self.assertIn("Dew °F", graph)
+        self.assertIn("Historical data (5 records)", graph)
+        visible_lines = [
+            re.sub(r"\033\[[0-9;]*m", "", line)
+            for line in graph.replace("\033[2J\033[H", "").splitlines()[1:-1]
+        ]
+        self.assertTrue(all(len(line) == 60 for line in visible_lines))
+
     def test_interval_accepts_only_multiples_of_five(self):
         self.assertEqual(govee.parse_interval("15"), 15)
         with self.assertRaises(govee.argparse.ArgumentTypeError):

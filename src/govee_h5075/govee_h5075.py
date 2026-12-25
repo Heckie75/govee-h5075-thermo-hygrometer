@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import sys
 from datetime import datetime, timedelta
@@ -245,6 +246,98 @@ def parse_interval(value: str) -> int:
         raise argparse.ArgumentTypeError(
             "interval must be a positive multiple of 5 minutes")
     return interval
+
+
+def render_graph(measurements: 'list[Measurement]', unit: str = "C",
+                 width: int = None, height: int = None) -> str:
+    """Render historical measurements as a color terminal graph."""
+
+    if not measurements:
+        return "No measurements available."
+
+    terminal_size = shutil.get_terminal_size((120, 30))
+    width = width or terminal_size.columns
+    height = height or terminal_size.lines
+    plot_width = max(12, width - 18)
+    panel_height = max(3, (height - 5) // 3)
+
+    colors = {
+        "temperature": "\033[31m",
+        "humidity": "\033[34m",
+        "dew_point": "\033[33m",
+    }
+    reset = "\033[0m"
+
+    def value(measurement: Measurement, metric: str) -> float:
+        if metric == "temperature":
+            return measurement.temperatureF if unit == "F" else measurement.temperatureC
+        if metric == "dew_point":
+            return measurement.dewPointF if unit == "F" else measurement.dewPointC
+        return measurement.relHumidity
+
+    metrics = [
+        ("temperature", f"Temp °{unit}", "°"),
+        ("humidity", "Humidity %", "%"),
+        ("dew_point", f"Dew °{unit}", "°"),
+    ]
+
+    def samples(metric: str) -> 'list[float]':
+        values = [value(measurement, metric) for measurement in measurements]
+        if len(values) == 1:
+            return values * plot_width
+        if len(values) <= plot_width:
+            return [
+                values[round(index * (len(values) - 1) / (plot_width - 1))]
+                for index in range(plot_width)
+            ]
+        sampled = []
+        for column in range(plot_width):
+            start = column * len(values) // plot_width
+            end = (column + 1) * len(values) // plot_width
+            end = max(start + 1, end)
+            sampled.append(sum(values[start:end]) / (end - start))
+        return sampled
+
+    output = [
+        "\033[2J\033[H"
+        f"Historical data ({len(measurements)} records) - "
+        f"temperature in °{unit}"
+    ]
+    for metric, label, point in metrics:
+        points = samples(metric)
+        minimum = min(points)
+        maximum = max(points)
+        if minimum == maximum:
+            minimum -= 1
+            maximum += 1
+        rows = [[" " for _ in points] for _ in range(panel_height)]
+        for index, current in enumerate(points):
+            row = round((maximum - current) / (maximum - minimum) *
+                        (panel_height - 1))
+            rows[row][index] = point
+            if index:
+                previous = points[index - 1]
+                previous_row = round(
+                    (maximum - previous) / (maximum - minimum) *
+                    (panel_height - 1))
+                low, high = sorted((previous_row, row))
+                for line in range(low, high + 1):
+                    rows[line][index - 1] = point
+
+        for row_index, row in enumerate(rows):
+            graph_row = "".join(
+                f"{colors[metric]}{cell}{reset}" if cell != " " else cell
+                for cell in row
+            )
+            row_label = label if row_index == 0 else ""
+            scale = maximum if row_index == 0 else minimum if row_index == len(rows) - 1 else ""
+            scale_text = f"{scale:6.1f}" if scale != "" else "      "
+            output.append(f"{row_label:>10} {scale_text} {graph_row}")
+
+    output.append(
+        f"{measurements[0].timestamp:%Y-%m-%d %H:%M} "
+        f"to {measurements[-1].timestamp:%Y-%m-%d %H:%M}")
+    return "\n".join(output)
 
 
 class Alarm():
@@ -1262,6 +1355,9 @@ def arg_parse(args: 'list[str]') -> dict:
     parser.add_argument(
         '-I', '--interval', metavar="<minutes>", help='average historical minute records at this aligned interval (a multiple of 5)', type=parse_interval)
     parser.add_argument(
+        '--graph', nargs='?', const='C', choices=['C', 'F'], type=str.upper,
+        metavar="[C|F]", help='draw historical data as a terminal graph')
+    parser.add_argument(
         '-j', '--json', help='print in JSON format', action='store_true')
     parser.add_argument(
         '-l', '--log', help='print logging information', choices=MyLogger.NAMES)
@@ -1442,7 +1538,7 @@ async def configure_device(label: str, humidityAlarm: str = None, temperatureAla
         await device.disconnect()
 
 
-async def recorded_data(label: str, start: str, end: str, _json: bool = False, aggregate: int = None, interval: int = None):
+async def recorded_data(label: str, start: str, end: str, _json: bool = False, aggregate: int = None, interval: int = None, graph: str = None):
     """Print historical measurements for one sensor."""
 
     def parseTimeStr(s: str) -> int:
@@ -1488,7 +1584,9 @@ async def recorded_data(label: str, start: str, end: str, _json: bool = False, a
         if aggregate:
             measurements = aggregate_measurements(
                 measurements, interval_minutes=aggregate)
-        if _json:
+        if graph:
+            print(render_graph(measurements, unit=graph), flush=True)
+        elif _json:
             print(json.dumps([m.to_dict()
                               for m in measurements], indent=2))
         else:
@@ -1525,7 +1623,7 @@ def main() -> int:
             elif args.measure:
                 measure()
 
-            elif not args.address and (args.status or args.info or args.data or args.set_humidity_alarm or args.set_temperature_alarm or args.set_humidity_offset or args.set_temperature_offset):
+            elif not args.address and (args.status or args.info or args.data or args.graph or args.set_humidity_alarm or args.set_temperature_alarm or args.set_humidity_offset or args.set_temperature_offset):
 
                 print("This operation requires to pass MAC address or alias",
                       file=sys.stderr, flush=True)
@@ -1537,11 +1635,11 @@ def main() -> int:
             elif args.status:
                 asyncio.run(status(label=args.address, _json=args.json))
 
-            elif args.data:
+            elif args.data or args.graph:
                 asyncio.run(recorded_data(label=args.address,
                             start=args.start, end=args.end,
                             aggregate=args.aggregate, interval=args.interval,
-                            _json=args.json))
+                            graph=args.graph, _json=args.json))
 
             else:
                 asyncio.run(device_info(label=args.address, _json=args.json))
