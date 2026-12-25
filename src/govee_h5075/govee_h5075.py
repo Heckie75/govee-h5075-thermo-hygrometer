@@ -1,6 +1,7 @@
 # Modified to add support for Govee H5179 and H5074 thermometers
 import argparse
 import asyncio
+import curses
 import json
 import math
 import os
@@ -246,6 +247,494 @@ def parse_interval(value: str) -> int:
         raise argparse.ArgumentTypeError(
             "interval must be a positive multiple of 5 minutes")
     return interval
+
+
+MAX_HISTORY_DAYS = 20
+MAX_HISTORY_MINUTES = MAX_HISTORY_DAYS * 24 * 60
+
+MEASUREMENT_SCOPES = (
+    ("1m", 1),
+    ("5m", 5),
+    ("10m", 10),
+    ("15m", 15),
+    ("30m", 30),
+    ("1h", 60),
+    ("3h", 180),
+    ("6h", 360),
+    ("12h", 720),
+    ("24h", 1440),
+    *((f"{days}d", days * 24 * 60) for days in range(2, MAX_HISTORY_DAYS + 1)),
+)
+
+
+def parse_measurement_scope(value: str) -> int:
+    """Return a dashboard scope in minutes."""
+
+    for name, minutes in MEASUREMENT_SCOPES:
+        if value.lower() == name:
+            return minutes
+    raise argparse.ArgumentTypeError(
+        "scope must be one of: " + ", ".join(name for name, _ in MEASUREMENT_SCOPES))
+
+
+def expected_recorded_data_messages(start: int, end: int,
+                                    device_type: str = "H5075") -> int:
+    """Return the number of BLE messages needed for a history range."""
+
+    records_per_msg = 4 if device_type == "H5179" else 6
+    return math.ceil((start - end + 1) / records_per_msg)
+
+
+def sampled_recorded_data_ranges(start: int, end: int,
+                                 interval_minutes: int) -> 'list[tuple[int, int]]':
+    """Return single-record ranges spaced across a historical-data range."""
+
+    if interval_minutes <= 1:
+        return [(start, end)]
+
+    ranges = [(offset, offset)
+              for offset in range(start, end - 1, -interval_minutes)]
+    if ranges[-1][0] != end:
+        ranges.append((end, end))
+    return ranges
+
+
+class DashboardDevice:
+    """Measurements and display metadata for one discovered sensor."""
+
+    def __init__(self, address: str, name: str, color: int) -> None:
+        self.address = address
+        self.name = name or address
+        self.color = color
+        self.battery = None
+        self.latest = None
+        self.measurements: 'list[Measurement]' = []
+        self.plot_measurements: 'list[Measurement]' = []
+        self.history_progress = None
+
+    def add(self, measurement: Measurement, battery: int = None) -> None:
+        self.latest = measurement
+        self.battery = battery if battery is not None else self.battery
+        self.measurements.append(measurement)
+        cutoff = datetime.now() - timedelta(minutes=MAX_HISTORY_MINUTES)
+        self.measurements = [
+            item for item in self.measurements if item.timestamp >= cutoff
+        ]
+
+
+class MeasurementDashboard:
+    """State and terminal rendering for the interactive measurement view."""
+
+    COLORS = (1, 2, 3, 4, 5, 6, 7)
+    COLOR_VALUES = (curses.COLOR_RED, curses.COLOR_GREEN, curses.COLOR_YELLOW,
+                    curses.COLOR_BLUE, curses.COLOR_MAGENTA, curses.COLOR_CYAN,
+                    curses.COLOR_WHITE)
+
+    def __init__(self) -> None:
+        self.devices: 'dict[str, DashboardDevice]' = {}
+        self.scope_index = 0
+        self.loading = False
+        self.history_error = None
+        self.graph_width = 80
+        self.sample_minutes = 1
+        self.graph_dirty = True
+
+    @property
+    def scope_name(self) -> str:
+        return MEASUREMENT_SCOPES[self.scope_index][0]
+
+    @property
+    def scope_minutes(self) -> int:
+        return MEASUREMENT_SCOPES[self.scope_index][1]
+
+    def set_scope(self, value: str) -> bool:
+        """Set scope and report whether it changed."""
+
+        minutes = parse_measurement_scope(value)
+        new_index = next(
+            index for index, (_, candidate) in enumerate(MEASUREMENT_SCOPES)
+            if candidate == minutes)
+        changed = new_index != self.scope_index
+        self.scope_index = new_index
+        return changed
+
+    def add(self, address: str, name: str, battery: int,
+            measurement: Measurement) -> None:
+        is_new_device = address not in self.devices
+        if is_new_device:
+            color = self.COLORS[len(self.devices) % len(self.COLORS)]
+            self.devices[address] = DashboardDevice(address, name, color)
+        device = self.devices[address]
+        if name:
+            device.name = name
+        device.add(measurement, battery)
+        self.graph_dirty = True
+
+    def merge_history(self, address: str,
+                      measurements: 'list[Measurement]') -> None:
+        device = self.devices.get(address)
+        if not device:
+            return
+        existing = {item.timestamp for item in device.measurements}
+        device.measurements.extend(
+            item for item in measurements if item.timestamp not in existing)
+        device.measurements.sort(key=lambda item: item.timestamp)
+        self.graph_dirty = True
+
+    def needs_history(self) -> bool:
+        cutoff = datetime.now() - timedelta(minutes=self.scope_minutes)
+        return any(
+            not device.measurements or device.measurements[0].timestamp > cutoff
+            for device in self.devices.values())
+
+    def refresh_graphs(self) -> None:
+        """Freeze one-minute averages until the next graph refresh."""
+
+        cutoff = datetime.now() - timedelta(minutes=self.scope_minutes)
+        for device in self.devices.values():
+            current = [item for item in device.measurements
+                       if item.timestamp >= cutoff]
+            device.plot_measurements = aggregate_measurements(
+                current, self.sample_minutes)
+        self.graph_dirty = False
+
+    def update_resolution(self, width: int) -> None:
+        """Update the number of historical samples needed by the graph."""
+
+        left_width = min(38, max(28, width // 3))
+        right_width = max(20, width - left_width - 2)
+        self.graph_width = max(1, right_width - 10)
+        self.sample_minutes = max(
+            1, math.ceil(self.scope_minutes / self.graph_width))
+
+
+def _graph_values(measurements: 'list[Measurement]', metric: str,
+                  unit: str = "C") -> 'list[float]':
+    if metric == "temperature":
+        return [item.temperatureF if unit == "F" else item.temperatureC
+                for item in measurements]
+    if metric == "dew_point":
+        return [item.dewPointF if unit == "F" else item.dewPointC
+                for item in measurements]
+    return [item.relHumidity for item in measurements]
+
+
+def _sample_values(values: 'list[float]', width: int) -> 'list[float]':
+    if not values:
+        return []
+    if width <= 1:
+        return [values[0]]
+    if len(values) == 1:
+        return values * width
+    if len(values) <= width:
+        return [values[round(index * (len(values) - 1) / (width - 1))]
+                for index in range(width)]
+    sampled = []
+    for index in range(width):
+        start = index * len(values) // width
+        end = max(start + 1, (index + 1) * len(values) // width)
+        bucket = values[start:end]
+        sampled.append(sum(bucket) / len(bucket))
+    return sampled
+
+
+def _draw_graph(screen, x: int, y: int, width: int, height: int,
+                title: str, metric: str, devices: 'list[DashboardDevice]',
+                cutoff: datetime, unit: str) -> None:
+    points = []
+    series = []
+    for device in devices:
+        measurements = device.plot_measurements
+        values = _sample_values(_graph_values(measurements, metric, unit),
+                                max(1, width - 10))
+        if values:
+            series.append((device, values))
+            points.extend(values)
+
+    _safe_addnstr(screen, y, x, title, width, curses.A_BOLD)
+    start = cutoff.strftime("%H:%M")
+    end = datetime.now().strftime("%H:%M")
+    _safe_addnstr(screen, y + height - 1, x,
+                  f"{start} " + "-" * max(1, width - 14) + f" {end}",
+                  width)
+    if not points:
+        _safe_addnstr(screen, y + 1, x, "waiting for measurements", width)
+        return
+
+    minimum, maximum = min(points), max(points)
+    if minimum == maximum:
+        minimum -= 1
+        maximum += 1
+    plot_width = max(1, width - 10)
+    plot_height = max(1, height - 3)
+    canvas = [[" " for _ in range(plot_width)] for _ in range(plot_height)]
+    for device, values in series:
+        for index, value in enumerate(values):
+            row = round((maximum - value) / (maximum - minimum)
+                        * (plot_height - 1))
+            canvas[row][min(index, plot_width - 1)] = "●"
+    for row, cells in enumerate(canvas):
+        scale = maximum if row == 0 else minimum if row == plot_height - 1 else ""
+        _safe_addnstr(
+            screen, y + 1 + row, x,
+            f"{scale:7.1f} " if scale != "" else "        ", 9)
+        for column, cell in enumerate(cells):
+            if cell == " ":
+                continue
+            device = series[0][0]
+            for candidate, values in series:
+                if column < len(values):
+                    value = values[column]
+                    candidate_row = round(
+                        (maximum - value) / (maximum - minimum)
+                        * (plot_height - 1))
+                    if candidate_row == row:
+                        device = candidate
+                        break
+            _safe_addstr(screen, y + 1 + row, x + 9 + column, cell,
+                         curses.color_pair(device.color))
+def _safe_addnstr(screen, y: int, x: int, text: str, width: int,
+                  attributes: int = 0) -> None:
+    """Write text without allowing a narrow terminal to break the UI."""
+
+    try:
+        height, columns = screen.getmaxyx()
+        if y < 0 or y >= height or x >= columns:
+            return
+        screen.addnstr(y, max(0, x), text, max(0, min(width, columns - x)),
+                       attributes)
+    except curses.error:
+        pass
+
+
+def _safe_addstr(screen, y: int, x: int, text: str,
+                 attributes: int = 0) -> None:
+    try:
+        height, columns = screen.getmaxyx()
+        if y < 0 or y >= height or x < 0 or x >= columns:
+            return
+        screen.addnstr(y, x, text, columns - x, attributes)
+    except curses.error:
+        pass
+
+
+def draw_dashboard(screen, dashboard: MeasurementDashboard, unit: str = "C") -> None:
+    """Draw the complete dashboard; kept separate for terminal-independent tests."""
+
+    height, width = screen.getmaxyx()
+    screen.erase()
+    left_width = min(38, max(28, width // 3))
+    right_x = left_width + 1
+    right_width = max(20, width - right_x - 1)
+    dashboard.update_resolution(width)
+    _safe_addnstr(screen, 0, 0, "Govee measurements", left_width, curses.A_BOLD)
+    _safe_addnstr(screen, 1, 0, f"Scope: {dashboard.scope_name}  "
+                  f"Unit: °{unit}  ←/→ scope  c/f unit  q quit", left_width)
+    _safe_addnstr(screen, 2, 0, "Latest measurements", left_width,
+                  curses.A_UNDERLINE)
+    aliases = globals().get("alias")
+    row = 3
+    for device in dashboard.devices.values():
+        if row >= height:
+            break
+        measurement = device.latest
+        if not measurement:
+            continue
+        label = (aliases.aliases[device.address][0]
+                 if aliases and device.address in aliases.aliases
+                 else device.name)
+        _safe_addnstr(screen, row, 0, label[:left_width - 1], left_width,
+                      curses.color_pair(device.color))
+        row += 1
+        lines = (
+            f"  {measurement.timestamp:%H:%M:%S}",
+            f"  {measurement.temperatureC:.1f} °C / {measurement.temperatureF:.1f} °F",
+            f"  RH {measurement.relHumidity:.1f}%  Dew {measurement.dewPointC:.1f} °C / {measurement.dewPointF:.1f} °F",
+            f"  Abs {measurement.absHumidity:.1f} g/m³  Steam {measurement.steamPressure:.1f} mbar",
+            f"  Battery {device.battery if device.battery is not None else '?'}%",
+        )
+        for line in lines:
+            if row >= height:
+                break
+            _safe_addnstr(screen, row, 0, line, left_width)
+            row += 1
+    if dashboard.loading and row < height:
+        _safe_addnstr(screen, row, 0, "Loading history...", left_width,
+                      curses.A_BOLD)
+    if dashboard.history_error and height > 0:
+        _safe_addnstr(screen, height - 1, 0,
+                      f"History: {dashboard.history_error}", width,
+                      curses.A_BOLD)
+    progress_row = max(row, 3)
+    for device in dashboard.devices.values():
+        if device.history_progress and progress_row < height - 1:
+            label = (aliases.aliases[device.address][0]
+                     if aliases and device.address in aliases.aliases
+                     else device.name)
+            _safe_addnstr(screen, progress_row, 0,
+                          f"{label}: {device.history_progress}", left_width)
+            progress_row += 1
+
+    graph_height = max(3, (height - 1) // 3)
+    cutoff = datetime.now() - timedelta(minutes=dashboard.scope_minutes)
+    devices = list(dashboard.devices.values())
+    for index, (title, metric) in enumerate((
+            (f"Temperature (°{unit})", "temperature"),
+            ("Relative humidity (%)", "humidity"),
+            (f"Dew point (°{unit})", "dew_point"))):
+        _draw_graph(screen, right_x, index * graph_height, right_width,
+                    graph_height, title, metric, devices, cutoff, unit)
+    screen.refresh()
+
+
+async def _load_dashboard_history(dashboard: MeasurementDashboard,
+                                  scope_minutes: int = None) -> None:
+    """Load the selected scope from each discovered device."""
+
+    scope_minutes = scope_minutes or dashboard.scope_minutes
+    sample_minutes = max(1, dashboard.sample_minutes)
+    dashboard.loading = True
+    dashboard.history_error = None
+    try:
+        async def load(device: DashboardDevice) -> None:
+            client = GoveeThermometerHygrometer(device.address)
+            provisional_total = expected_recorded_data_messages(
+                scope_minutes, 0)
+            device.history_progress = f"0 of {provisional_total} (0%)"
+            try:
+                def progress(received: int, expected: int) -> None:
+                    total = max(1, expected)
+                    percent = min(100, round(received * 100 / total))
+                    device.history_progress = (
+                        f"{received} of {expected} ({percent}%)")
+
+                await client.connect()
+                if not client.is_connected:
+                    raise RuntimeError("BLE connection failed")
+                await client.requestDeviceName()
+                if not client.model:
+                    raise RuntimeError("device model could not be determined")
+                await client.requestHumidityOffset()
+                await client.requestTemperatureOffset()
+                device_type = client.model or "H5075"
+                if device_type == "H5179":
+                    now = datetime.now()
+                    start = int((now - timedelta(minutes=scope_minutes)
+                                 - datetime(1970, 1, 1)).total_seconds() / 60)
+                    end = int((now - datetime(1970, 1, 1)).total_seconds() / 60)
+                else:
+                    start, end = scope_minutes, 0
+                full_range_messages = expected_recorded_data_messages(
+                    start, end, device_type)
+                ranges = ([(start, end)] if
+                          full_range_messages <= dashboard.graph_width else
+                          sampled_recorded_data_ranges(
+                              start, end, sample_minutes))
+                expected = sum(
+                    expected_recorded_data_messages(
+                        range_start, range_end, device_type)
+                    for range_start, range_end in ranges)
+                progress(0, expected)
+                measurements = []
+                completed = 0
+                for range_start, range_end in ranges:
+                    batch = await client.requestRecordedData(
+                        start=range_start, end=range_end,
+                        device_type=device_type,
+                        progress=lambda received, _expected: progress(
+                            completed + received, expected))
+                    measurements.extend(batch)
+                    completed += 1
+                measurements = aggregate_measurements(
+                    measurements, interval_minutes=sample_minutes)
+                dashboard.merge_history(device.address, measurements)
+                device.history_progress = "complete"
+            except Exception as error:
+                message = str(error) or type(error).__name__
+                device.history_progress = f"failed: {message[:28]}"
+                dashboard.history_error = f"{device.address}: {message[:40]}"
+            finally:
+                try:
+                    await client.disconnect()
+                except Exception as error:
+                    dashboard.history_error = (
+                        f"{device.address}: disconnect failed")
+
+        for device in list(dashboard.devices.values()):
+            await load(device)
+        dashboard.refresh_graphs()
+    finally:
+        dashboard.loading = False
+
+
+async def _measure_dashboard(screen) -> None:
+    curses.curs_set(0)
+    screen.nodelay(True)
+    screen.keypad(True)
+    if curses.has_colors():
+        curses.start_color()
+        for index, color in enumerate(MeasurementDashboard.COLOR_VALUES, 1):
+            curses.init_pair(index, color, curses.COLOR_BLACK)
+    dashboard = MeasurementDashboard()
+
+    def consumer(address: str, name: str, battery: int,
+                 measurement: Measurement) -> None:
+        dashboard.add(address, name, battery, measurement)
+
+    scan_task = asyncio.create_task(GoveeThermometerHygrometer.scan(
+        unique=False, duration=0, consumer=consumer))
+    try:
+        last_history_scope = dashboard.scope_index
+        last_graph_minute = None
+        history_task = None
+        unit = "C"
+        while True:
+            if history_task and history_task.done():
+                await asyncio.gather(history_task, return_exceptions=True)
+                history_task = None
+                scan_task = asyncio.create_task(
+                    GoveeThermometerHygrometer.scan(
+                        unique=False, duration=0, consumer=consumer))
+            key = screen.getch()
+            if key in (ord("q"), ord("Q"), 27):
+                break
+            if key in (ord("c"), ord("C")):
+                unit = "C"
+            elif key in (ord("f"), ord("F")):
+                unit = "F"
+            if key in (curses.KEY_RIGHT, ord("+")):
+                dashboard.scope_index = min(
+                    dashboard.scope_index + 1, len(MEASUREMENT_SCOPES) - 1)
+            elif key in (curses.KEY_LEFT, ord("-")):
+                dashboard.scope_index = max(dashboard.scope_index - 1, 0)
+            scope_changed = last_history_scope != dashboard.scope_index
+            if scope_changed:
+                last_history_scope = dashboard.scope_index
+                dashboard.update_resolution(screen.getmaxyx()[1])
+                dashboard.refresh_graphs()
+                if dashboard.devices and dashboard.needs_history():
+                    if history_task and not history_task.done():
+                        history_task.cancel()
+                        await asyncio.gather(
+                            history_task, return_exceptions=True)
+                    scan_task.cancel()
+                    await asyncio.gather(scan_task, return_exceptions=True)
+                    await asyncio.sleep(.2)
+                    history_task = asyncio.create_task(
+                        _load_dashboard_history(
+                            dashboard, dashboard.scope_minutes))
+            current_minute = datetime.now().replace(second=0, microsecond=0)
+            if current_minute != last_graph_minute or dashboard.graph_dirty:
+                last_graph_minute = current_minute
+                dashboard.refresh_graphs()
+            draw_dashboard(screen, dashboard, unit=unit)
+            await asyncio.sleep(.2)
+    finally:
+        if history_task and not history_task.done():
+            history_task.cancel()
+            await asyncio.gather(history_task, return_exceptions=True)
+        scan_task.cancel()
+        await asyncio.gather(scan_task, return_exceptions=True)
 
 
 def render_graph(measurements: 'list[Measurement]', unit: str = "C",
@@ -932,24 +1421,27 @@ class GoveeThermometerHygrometer(BleakClient):
                 f"{self.address}: <<< response data({MyLogger.hexstr(bytes)})")
             return bytes.decode().replace("\u0000", "")
 
-    async def requestRecordedData(self, start: int, end: int,  device_type: str = "H5075") -> 'list[Measurement]':
+    async def requestRecordedData(self, start: int, end: int,
+                                  device_type: str = "H5075",
+                                  progress=None) -> 'list[Measurement]':
         """Request and decode measurements between two device-specific offsets."""
 
         device_category = DataControl.get_device_category(device_type)
 
         if device_category == "H5179":
-            records_per_msg = 4
             LOGGER.info(f"{self.address}: request recorded measurements from "
                         f"{start} to {end} minutes since 1/1/1970 00:00")
         else:
-            records_per_msg = 6
             LOGGER.info(f"{self.address}: request recorded measurements from "
                         f"{start} to {end} minutes in the past")
 
         self._data_control = DataControl(
-            expected_msg=math.ceil((start - end + 1) / records_per_msg))
+            expected_msg=expected_recorded_data_messages(
+                start, end, device_type))
         # Now set the device category
         self._data_control.set_device_category(device_type)
+        if progress:
+            progress(0, self._data_control.expected_msg)
 
         # Special case for 5179
         if device_category == "H5179":
@@ -968,9 +1460,15 @@ class GoveeThermometerHygrometer(BleakClient):
 
         i = 0
         while i < 600 and (self._data_control.status not in [DataControl.DATA_CONTROL_COMPLETE, DataControl.DATA_CONTROL_INCOMPLETE]):
+            if progress:
+                progress(self._data_control.counted_msg,
+                         self._data_control.expected_msg)
             await asyncio.sleep(.1)
             i += 1
 
+        if progress:
+            progress(self._data_control.counted_msg,
+                     self._data_control.expected_msg)
         measurements = self._data_control.measurements
         self._data_control = None
         return measurements
@@ -1390,20 +1888,9 @@ def scan():
 
 
 def measure():
-    """Continuously print decoded advertisements from nearby sensors."""
+    """Run the interactive s-tui-style measurement dashboard."""
 
-    def stdout_consumer(address: str, name: str, battery: int, measurement: Measurement) -> None:
-
-        timestamp = measurement.timestamp.strftime("%Y-%m-%d %H:%M:%S")
-        label = (alias.aliases[address][0]
-                 if address in alias.aliases else address) + " " * 21
-
-        print(
-            f"{timestamp}   {label[:21]} {name}  {measurement.temperatureC:.1f}°C       {measurement.dewPointC:.1f}°C     {measurement.temperatureF:.1f}°F       {measurement.dewPointF:.1f}°F     {measurement.relHumidity:.1f}%          {measurement.absHumidity:.1f} g/m³      {measurement.steamPressure:.1f} mbar       {battery}%", flush=True)
-
-    print("Timestamp             MAC-Address/Alias     Device name   Temperature  Dew point  Temperature  Dew point  Rel. humidity  Abs. humidity  Steam pressure  Battery", flush=True)
-    asyncio.run(GoveeThermometerHygrometer.scan(
-        unique=False, duration=0, consumer=stdout_consumer))
+    curses.wrapper(lambda screen: asyncio.run(_measure_dashboard(screen)))
 
 
 async def status(label: str, _json: bool = False) -> None:

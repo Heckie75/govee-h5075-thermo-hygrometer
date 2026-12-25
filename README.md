@@ -23,6 +23,12 @@ For development, use an editable install:
 $ python3 -m pip install -e .
 ```
 
+To install the test and coverage tooling as well:
+
+```
+$ python3 -m pip install -e '.[test]'
+```
+
 For a system-wide Ubuntu/Debian installation, install the Python packages and
 the BlueZ Bluetooth service:
 
@@ -59,9 +65,13 @@ tests in `tests/`. A checkout-local wrapper is available as
 ## Help
 ```
 $ govee-h5075 --help
-usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i] [--set-humidity-alarm "<on|off> <lower> <upper>"] [--set-temperature-alarm "<on|off> <lower> <upper>"] [-A <minutes>] [-I <minutes>] [--graph [C|F]]
-                      [--set-humidity-offset <offset>] [--set-temperature-offset <offset>] [-d] [--start <hhh:mm>] [--end <hhh:mm>] [-j]
-                      [-l {DEBUG,INFO,WARN,ERROR}]
+usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i]
+                   [--set-humidity-alarm "<on|off> <lower> <upper>"]
+                   [--set-temperature-alarm "<on|off> <lower> <upper>"]
+                   [--set-humidity-offset <offset>]
+                   [--set-temperature-offset <offset>] [-d] [--start <hhh:mm>]
+                   [--end <hhh:mm>] [-A <minutes>] [-I <minutes>]
+                   [--graph [[C|F]]] [-j] [-l {DEBUG,INFO,WARN,ERROR}]
 
 CLI for Govee H5074/H5075/H5179 temperature and humidity sensors
 
@@ -73,25 +83,41 @@ $ ./govee-h5075.sh --help
 
 options:
   -h, --help            show this help message and exit
-  -a ADDRESS, --address ADDRESS
+  -a, --address ADDRESS
                         MAC address or alias
   -s, --scan            scan for devices for 20 seconds
-  -m, --measure         capture measurements/advertisements from nearby devices
-  --status              request current temperature, humidity and battery level for given MAC address or alias
-  -i, --info            request device information and configuration for given MAC address or alias
+  -m, --measure         capture measurements/advertisements from nearby
+                        devices
+  --status              request current temperature, humidity and battery
+                        level for given MAC address or alias
+  -i, --info            request device information and configuration for given
+                        MAC address or alias
   --set-humidity-alarm "<on|off> <lower> <upper>"
-                        set temperature alarm. Range is from 0.0 to 100.0 in steps of 0.1, e.g. "on 30.0 75.0"
+                        set temperature alarm. Range is from 0.0 to 100.0 in
+                        steps of 0.1, e.g. "on 30.0 75.0"
   --set-temperature-alarm "<on|off> <lower> <upper>"
-                        set temperature alarm. Range is from -20.0 to 60.0 in steps of 0.1, e.g. "on 15.0 26.0"
+                        set temperature alarm. Range is from -20.0 to 60.0 in
+                        steps of 0.1, e.g. "on 15.0 26.0"
   --set-humidity-offset <offset>
-                        set offset for humidity to calibrate. Range is from -20.0 to 20.0 in steps of 0.1, e.g. -5.0
+                        set offset for humidity to calibrate. Range is from
+                        -20.0 to 20.0 in steps of 0.1, e.g. -5.0
   --set-temperature-offset <offset>
-                        set offset for temperature to calibrate. Range is from -3.0 to 3.0 in steps of 0.1, e.g. -1.0
+                        set offset for temperature to calibrate. Range is from
+                        -3.0 to 3.0 in steps of 0.1, e.g. -1.0
   -d, --data            request recorded data for given MAC address or alias
-  --start <hhh:mm>      request recorded data from start time expression, e.g. 480:00 (here max. value 20 days)
-  --end <hhh:mm>        request recorded data to end time expression, e.g. 480:00 (here max. value 20 days)
+  --start <hhh:mm>      request recorded data from start time expression, e.g.
+                        480:00 (here max. value 20 days)
+  --end <hhh:mm>        request recorded data to end time expression, e.g.
+                        480:00 (here max. value 20 days)
+  -A, --aggregate <minutes>
+                        aggregate historical data into aligned arithmetic
+                        averages
+  -I, --interval <minutes>
+                        average historical minute records at this aligned
+                        interval (a multiple of 5)
+  --graph [[C|F]]       draw historical data as a terminal graph
   -j, --json            print in JSON format
-  -l {DEBUG,INFO,WARN,ERROR}, --log {DEBUG,INFO,WARN,ERROR}
+  -l, --log {DEBUG,INFO,WARN,ERROR}
                         print logging information
 ```
 
@@ -134,13 +160,24 @@ The meaning of columns is as follows:
 Afterwards you'll see the alias if you scan or grab measurements instead of the MAC-address.
 
 ## Continuously grab measurements from nearby devices
+
+The `-m` command opens an interactive terminal dashboard modelled after
+`s-tui`. The left panel shows the latest complete measurement for every
+discovered device. The right side contains temperature, relative-humidity,
+and dew-point graphs. The display resolution and minimum/maximum scale follow
+the selected period and terminal width automatically; long periods request
+sparse history samples instead of every stored minute. Devices are shown in
+separate colors.
+
+Use the left/right arrow keys (or `-`/`+`) to select the graph period. Press
+`c` for Celsius or `f` for Fahrenheit:
+`1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `3h`, `6h`, `12h`, `24h`, or
+`2d` through `20d`.
+When the live scan does not cover the selected period, the dashboard requests
+the missing history from the discovered sensors. Press `q` or `Esc` to exit.
+
 ```
 $ govee-h5075 -m
-Timestamp             MAC-Address/Alias     Device name   Temperature  Dew point  Temperature  Dew point  Rel. humidity  Abs. humidity  Steam pressure  Battery
-2023-09-19 13:42:37   Bedroom               GVH5075_4123  22.0°C       14.6°C     71.6°F       58.3°F     63.1%          12.3 g/m³      16.7 mbar       96%
-2023-09-19 13:42:39   Bedroom               GVH5075_4123  21.9°C       14.5°C     71.4°F       58.1°F     63.1%          12.2 g/m³      16.6 mbar       96%
-2023-09-19 13:42:41   Bedroom               GVH5075_4123  22.0°C       14.6°C     71.6°F       58.3°F     63.1%          12.3 g/m³      16.7 mbar       96%
-2023-09-19 13:42:42   Livingroom            GVH5075_20A1  22.0°C       13.9°C     71.6°F       57.0°F     60.3%          11.7 g/m³      15.9 mbar       95%
 ```
 
 End this by pressing CTRL+C.
@@ -151,6 +188,13 @@ The test suite does not require Bluetooth hardware:
 
 ```
 $ python3 -m unittest discover -s tests -v
+```
+
+To measure line and branch coverage:
+
+```
+$ python3 -m coverage run --branch -m unittest discover -s tests
+$ python3 -m coverage report -m
 ```
 
 ## Request device information
