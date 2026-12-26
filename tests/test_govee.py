@@ -4,6 +4,7 @@ from io import StringIO
 import re
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -373,6 +374,23 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             govee.GoveeThermometerHygrometer.decode_h5104_advertisement(
                 bytes(5))
+
+    def test_uuid_device_addresses_are_supported(self):
+        address = "12345678-1234-5678-1234-567812345678"
+
+        self.assertTrue(
+            govee.GoveeThermometerHygrometer.is_device_address(address))
+        self.assertFalse(
+            govee.GoveeThermometerHygrometer.is_mac_address(address))
+
+        with tempfile.TemporaryDirectory() as home:
+            with open(f"{home}/.known_govees", "w", encoding="utf-8") as known:
+                known.write(f"{address} Bedroom 0.0 0.0\n")
+            with patch.dict(govee.os.environ, {"HOME": home}):
+                aliases = govee.Alias()
+
+        self.assertEqual(aliases.resolve(address), address)
+        self.assertEqual(aliases.resolve("Bed"), address)
 
     def test_h5104_device_name_uses_h507_protocol(self):
         device = govee.GoveeThermometerHygrometer("CF:35:33:35:68:1F")

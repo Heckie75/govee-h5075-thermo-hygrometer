@@ -990,6 +990,15 @@ class GoveeThermometerHygrometer(BleakClient):
             r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", label or ""))
 
     @staticmethod
+    def is_device_address(label: str) -> bool:
+        """Return whether a label is a supported BLE device address."""
+
+        return GoveeThermometerHygrometer.is_mac_address(label) or bool(
+            re.match(
+                r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+                r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$", label or ""))
+
+    @staticmethod
     def is_supported_scan_target(address: str, name: str) -> bool:
         """Return whether an advertisement can be handled by this client."""
 
@@ -1838,8 +1847,8 @@ class Alias():
                 with open(filename, "r") as ins:
                     for line in ins:
                         _m = re.match(
-                            r"([0-9A-Fa-f:]+) +([^ ]+)( (-?\d+\.\d) (-?\d+\.\d))?$", line)
-                        if _m and GoveeThermometerHygrometer.is_mac_address(
+                            r"(\S+) +([^ ]+)( (-?\d+\.\d) (-?\d+\.\d))?$", line)
+                        if _m and GoveeThermometerHygrometer.is_device_address(
                                 _m.groups()[0]):
 
                             alias = _m.groups()[1].strip()
@@ -1855,9 +1864,9 @@ class Alias():
             pass
 
     def resolve(self, label: str) -> str:
-        """Resolve a MAC address or alias prefix to a MAC address."""
+        """Resolve a device address or alias prefix to a device address."""
 
-        if GoveeThermometerHygrometer.is_mac_address(label):
+        if GoveeThermometerHygrometer.is_device_address(label):
             return label
         else:
             macs = [
@@ -1871,15 +1880,15 @@ def arg_parse(args: 'list[str]') -> dict:
     parser = argparse.ArgumentParser(
         prog='govee-h5075', description='CLI for Govee H5074/H5075/H5179 temperature and humidity sensors')
 
-    parser.add_argument('-a', '--address', help='MAC address or alias')
+    parser.add_argument('-a', '--address', help='device address or alias')
     parser.add_argument(
         '-s', '--scan', help='scan for devices for 20 seconds', action='store_true')
     parser.add_argument('-m', '--measure',
                         help='capture measurements/advertisements from nearby devices', action='store_true')
     parser.add_argument(
-        '--status', help='request current temperature, humidity and battery level for given MAC address or alias', action='store_true')
+        '--status', help='request current temperature, humidity and battery level for given device address or alias', action='store_true')
     parser.add_argument(
-        '-i', '--info', help='request device information and configuration for given MAC address or alias', action='store_true')
+        '-i', '--info', help='request device information and configuration for given device address or alias', action='store_true')
     parser.add_argument(
         '--set-humidity-alarm', metavar="\"<on|off> <lower> <upper>\"", help='set temperature alarm. Range is from 0.0 to 100.0 in steps of 0.1, e.g. \"on 30.0 75.0\"', type=str)
     parser.add_argument(
@@ -1889,7 +1898,7 @@ def arg_parse(args: 'list[str]') -> dict:
     parser.add_argument(
         '--set-temperature-offset', metavar="<offset>", help='set offset for temperature to calibrate. Range is from -3.0 to 3.0 in steps of 0.1, e.g. -1.0', type=float)
     parser.add_argument(
-        '-d', '--data', help='request recorded data for given MAC address or alias', action='store_true')
+        '-d', '--data', help='request recorded data for given device address or alias', action='store_true')
     parser.add_argument(
         '--start', metavar="<hhh:mm>", help='request recorded data from start time expression, e.g. 480:00 (here max. value 20 days)', type=str, default=None)
     parser.add_argument(
@@ -2158,7 +2167,7 @@ def main() -> int:
 
             elif not args.address and (args.status or args.info or args.data or args.graph or args.set_humidity_alarm or args.set_temperature_alarm or args.set_humidity_offset or args.set_temperature_offset):
 
-                print("This operation requires to pass MAC address or alias",
+                print("This operation requires to pass a device address or alias",
                       file=sys.stderr, flush=True)
 
             elif args.set_humidity_alarm or args.set_temperature_alarm or args.set_humidity_offset or args.set_temperature_offset:

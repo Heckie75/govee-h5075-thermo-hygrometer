@@ -88,14 +88,14 @@ $ ./govee-h5075.sh --help
 options:
   -h, --help            show this help message and exit
   -a, --address ADDRESS
-                        MAC address or alias
+                        device address or alias
   -s, --scan            scan for devices for 20 seconds
   -m, --measure         capture measurements/advertisements from nearby
                         devices
   --status              request current temperature, humidity and battery
-                        level for given MAC address or alias
+                        level for given device address or alias
   -i, --info            request device information and configuration for given
-                        MAC address or alias
+                        device address or alias
   --set-humidity-alarm "<on|off> <lower> <upper>"
                         set temperature alarm. Range is from 0.0 to 100.0 in
                         steps of 0.1, e.g. "on 30.0 75.0"
@@ -108,7 +108,7 @@ options:
   --set-temperature-offset <offset>
                         set offset for temperature to calibrate. Range is from
                         -3.0 to 3.0 in steps of 0.1, e.g. -1.0
-  -d, --data            request recorded data for given MAC address or alias
+  -d, --data            request recorded data for given device address or alias
   --start <hhh:mm>      request recorded data from start time expression, e.g.
                         480:00 (here max. value 20 days)
   --end <hhh:mm>        request recorded data to end time expression, e.g.
@@ -145,7 +145,7 @@ A4:C1:38:68:41:23     GVH5075_4123  21.9°C       14.5°C     71.4°F       58.1
 ``` 
 
 ## Put ```.known_govees```-file to your home directory
-To use friendly device names and request devices by name, place a ```.known_govees``` file in your home directory.
+To use friendly device names and request devices by name, place a ```.known_govees``` file in your home directory. The first column may contain a Bluetooth MAC address or a platform-specific BLE address such as the UUID used by Windows.
 
 This file is crucial for accurate calibration when receiving advertisement data during measurement and scanning. Calibration data is not sourced from device configuration in these instances. Calibration data is only applied when querying measurement or historical data. 
 
@@ -153,10 +153,11 @@ Example:
 ```
 A4:C1:38:68:41:23 Bedroom 0.0 0.0
 A4:C1:38:5A:20:A1 Livingroom 0.0 0.0
+12345678-1234-5678-1234-567812345678 Office 0.0 0.0
 ```
 
 The meaning of columns is as follows:
-1. MAC address
+1. Bluetooth MAC address or platform-specific BLE device address
 2. Alias
 3. Offset / calibration for humidity
 4. Offset / calibration for temperature
