@@ -385,6 +385,9 @@ class ModelTests(unittest.TestCase):
                 self.assertTrue(
                     govee.GoveeThermometerHygrometer.is_supported_scan_target(
                         "12:34:56:78:9A:BC", f"GV{model}_9ABC"))
+        self.assertTrue(
+            govee.GoveeThermometerHygrometer.is_supported_scan_target(
+                "E7:76:41:12:34:56", "GV5108_3456"))
 
     def test_uuid_device_addresses_are_supported(self):
         address = "12345678-1234-5678-1234-567812345678"
@@ -426,6 +429,16 @@ class ModelTests(unittest.TestCase):
 
                 self.assertEqual(device.manufacturer, "Govee")
                 self.assertEqual(device.model, model)
+
+    def test_h5108_device_name_without_h_prefix_is_supported(self):
+        device = govee.GoveeThermometerHygrometer("E7:76:41:12:34:56")
+        device.read_gatt_char_as_str = AsyncMock(
+            return_value="GV5108_3456")
+
+        asyncio.run(device.requestDeviceName())
+
+        self.assertEqual(device.manufacturer, "Govee")
+        self.assertEqual(device.model, "H5108")
 
     def test_empty_device_name_uses_unknown_manufacturer_and_model(self):
         device = govee.GoveeThermometerHygrometer("CF:35:33:35:68:1F")

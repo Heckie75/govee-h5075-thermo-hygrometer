@@ -946,8 +946,9 @@ class MacAndSerial():
 class GoveeThermometerHygrometer(BleakClient):
     """BLE client for Govee H5074, H5075, H5104, H5105, H5108, and H5179 sensors."""
 
-    MAC_PREFIX = ["A4:C1:38:", "1C:9F:24:"]
-    SUPPORTED_NAME_MARKERS = ("H5074", "H5075", "H5104", "H5105", "H5108", "H5179")
+    MAC_PREFIX = ["A4:C1:38:", "1C:9F:24:", "E7:76:41:"]
+    SUPPORTED_NAME_MARKERS = (
+        "H5074", "H5075", "H5104", "H5105", "H5108", "5108", "H5179")
 
     GOVEE_KEY = b"MakingLifeSmarte"
 
@@ -1529,10 +1530,14 @@ class GoveeThermometerHygrometer(BleakClient):
             self.model = "Unknown"
             return self.deviceName
 
-        if any(m in self.deviceName for m in ("H5075", "H5104", "H5105", "H5108")):
+        if any(m in self.deviceName for m in (
+                "H5075", "H5104", "H5105", "H5108", "5108")):
             raw_mfg = self.deviceName[0:2]
             self.manufacturer = "Govee" if raw_mfg == "GV" else raw_mfg
-            self.model = self.deviceName[2:7]
+            self.model = next(
+                (model for model in ("H5075", "H5104", "H5105", "H5108")
+                 if model in self.deviceName),
+                "H5108" if "5108" in self.deviceName else self.deviceName[2:7])
         elif "H5074" in self.deviceName or "H5179" in self.deviceName:
             self.manufacturer = self.deviceName[0:5]
             self.model = self.deviceName[6:11]

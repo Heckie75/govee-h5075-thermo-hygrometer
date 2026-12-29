@@ -6,7 +6,9 @@ Windows.
 
 H5104, H5105, and H5108 devices are supported through the same packed
 measurement and GATT protocol as H5075. Their advertisements use manufacturer
-ID `0x0001` and may use MAC addresses outside the older Govee prefixes.
+ID `0x0001` and may use MAC addresses outside the older Govee prefixes. H5108
+devices may use the `E7:76:41:` address prefix and advertise names containing
+`5108` without the leading `H`.
 
 ## Preconditions
 Install the Python modules [bleak](https://bleak.readthedocs.io/en/latest/) and [pycryptodome](https://pycryptodome.readthedocs.io/en/latest/):
