@@ -351,6 +351,10 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(
             govee.DataControl.get_device_category("H5104"), "H507*")
         self.assertEqual(
+            govee.DataControl.get_device_category("H5105"), "H507*")
+        self.assertEqual(
+            govee.DataControl.get_device_category("H5108"), "H507*")
+        self.assertEqual(
             govee.DataControl.get_device_category("unknown"), "H507*")
 
     def test_h5104_scan_target_and_advertisement_decoding(self):
@@ -374,6 +378,13 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             govee.GoveeThermometerHygrometer.decode_h5104_advertisement(
                 bytes(5))
+
+    def test_h5105_and_h5108_scan_targets_are_supported(self):
+        for model in ("H5105", "H5108"):
+            with self.subTest(model=model):
+                self.assertTrue(
+                    govee.GoveeThermometerHygrometer.is_supported_scan_target(
+                        "12:34:56:78:9A:BC", f"GV{model}_9ABC"))
 
     def test_uuid_device_addresses_are_supported(self):
         address = "12345678-1234-5678-1234-567812345678"
@@ -400,8 +411,29 @@ class ModelTests(unittest.TestCase):
 
         asyncio.run(device.requestDeviceName())
 
-        self.assertEqual(device.manufacturer, "GV")
+        self.assertEqual(device.manufacturer, "Govee")
         self.assertEqual(device.model, "H5104")
+
+    def test_h5105_and_h5108_device_names_use_h507_protocol(self):
+        for model in ("H5105", "H5108"):
+            with self.subTest(model=model):
+                device = govee.GoveeThermometerHygrometer(
+                    "CF:35:33:35:68:1F")
+                device.read_gatt_char_as_str = AsyncMock(
+                    return_value=f"GV{model}_681F")
+
+                asyncio.run(device.requestDeviceName())
+
+                self.assertEqual(device.manufacturer, "Govee")
+                self.assertEqual(device.model, model)
+
+    def test_empty_device_name_uses_unknown_manufacturer_and_model(self):
+        device = govee.GoveeThermometerHygrometer("CF:35:33:35:68:1F")
+        device.read_gatt_char_as_str = AsyncMock(return_value=None)
+
+        self.assertIsNone(asyncio.run(device.requestDeviceName()))
+        self.assertEqual(device.manufacturer, "Unknown")
+        self.assertEqual(device.model, "Unknown")
 
     def test_data_control_counts_history_messages(self):
         control = govee.DataControl(expected_msg=2)

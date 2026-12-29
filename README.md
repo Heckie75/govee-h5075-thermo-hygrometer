@@ -1,11 +1,12 @@
 # govee-h5075-thermo-hygrometer
 
-Command-line tool and Python package for Govee H5074, H5075, H5104, and H5179
-thermometers and hygrometers on Linux, Raspberry Pi, and Windows.
+Command-line tool and Python package for Govee H5074, H5075, H5104, H5105,
+H5108, and H5179 thermometers and hygrometers on Linux, Raspberry Pi, and
+Windows.
 
-H5104 devices are supported through the same packed measurement and GATT
-protocol as H5075. Their advertisements use manufacturer ID `0x0001` and may
-use MAC addresses outside the older Govee prefixes.
+H5104, H5105, and H5108 devices are supported through the same packed
+measurement and GATT protocol as H5075. Their advertisements use manufacturer
+ID `0x0001` and may use MAC addresses outside the older Govee prefixes.
 
 ## Preconditions
 Install the Python modules [bleak](https://bleak.readthedocs.io/en/latest/) and [pycryptodome](https://pycryptodome.readthedocs.io/en/latest/):
@@ -77,7 +78,7 @@ usage: govee-h5075 [-h] [-a ADDRESS] [-s [SECONDS]] [-m] [--status] [-i]
                    [--end <hhh:mm>] [-A <minutes>] [-I <minutes>]
                    [--graph [[C|F]]] [-j] [-l {DEBUG,INFO,WARN,ERROR}]
 
-CLI for Govee H5074/H5075/H5104/H5179 temperature and humidity sensors
+CLI for Govee H5074/H5075/H5104/H5105/H5108/H5179 temperature and humidity sensors
 
 From a checkout, the equivalent command is:
 

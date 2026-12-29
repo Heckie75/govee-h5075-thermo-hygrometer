@@ -891,7 +891,7 @@ class DataControl():
 
         if device_type == "H5179":
             device_category = "H5179"
-        elif device_type in ["H5075", "H5074", "H5104"]:
+        elif device_type in ["H5075", "H5074", "H5104", "H5105", "H5108"]:
             device_category = "H507*"
         else:
             device_category = "H507*"
@@ -944,10 +944,10 @@ class MacAndSerial():
 
 
 class GoveeThermometerHygrometer(BleakClient):
-    """BLE client for Govee H5074, H5075, H5104, and H5179 sensors."""
+    """BLE client for Govee H5074, H5075, H5104, H5105, H5108, and H5179 sensors."""
 
     MAC_PREFIX = ["A4:C1:38:", "1C:9F:24:"]
-    SUPPORTED_NAME_MARKERS = ("H5074", "H5075", "H5104", "H5179")
+    SUPPORTED_NAME_MARKERS = ("H5074", "H5075", "H5104", "H5105", "H5108", "H5179")
 
     GOVEE_KEY = b"MakingLifeSmarte"
 
@@ -1524,12 +1524,18 @@ class GoveeThermometerHygrometer(BleakClient):
         LOGGER.info(f"{self.address}: received device name: {name}")
 
         self.deviceName = name or self.deviceName
-        if "H5075" in self.deviceName or "H5104" in self.deviceName:
-            self.manufacturer = name[0:2]
-            self.model = name[2:7]
+        if not self.deviceName:
+            self.manufacturer = "Unknown"
+            self.model = "Unknown"
+            return self.deviceName
+
+        if any(m in self.deviceName for m in ("H5075", "H5104", "H5105", "H5108")):
+            raw_mfg = self.deviceName[0:2]
+            self.manufacturer = "Govee" if raw_mfg == "GV" else raw_mfg
+            self.model = self.deviceName[2:7]
         elif "H5074" in self.deviceName or "H5179" in self.deviceName:
-            self.manufacturer = name[0:5]
-            self.model = name[6:11]
+            self.manufacturer = self.deviceName[0:5]
+            self.model = self.deviceName[6:11]
         else:
             self.manufacturer = "Unknown"
             self.model = "Unknown"
@@ -1741,13 +1747,37 @@ class GoveeThermometerHygrometer(BleakClient):
                                  battery, measurement)
                     elif 0x0001 in advertising_data.manufacturer_data:
                         mfg_data = advertising_data.manufacturer_data[0x0001]
+                        LOGGER.debug(
+                            f"{device.address} ({device.name}): Received advertisement data({MyLogger.hexstr(mfg_data)})")
                         if len(mfg_data) < 6:
                             LOGGER.warning(
-                                f"{device.address}: ignoring short H5104 advertisement")
+                                f"{device.address}: ignoring short H5104/H5105/H5108 advertisement")
                             return
+
+                        if device.address in alias.aliases:
+                            humidityOffset = alias.aliases[device.address][1] if alias.aliases[device.address][1] else 0.0
+                            temperatureOffset = alias.aliases[device.address][2] if alias.aliases[device.address][2] else 0.0
+                        else:
+                            humidityOffset = 0.0
+                            temperatureOffset = 0.0
+
                         measurement, battery = (
                             GoveeThermometerHygrometer.decode_h5104_advertisement(
                                 mfg_data))
+                        if humidityOffset or temperatureOffset:
+                            measurement = Measurement(
+                                datetime.now(),
+                                measurement.temperatureC,
+                                measurement.relHumidity,
+                                humidityOffset=humidityOffset,
+                                temperatureOffset=temperatureOffset,
+                            )
+
+                        LOGGER.debug(f"{device.address}: Decoded measurement data("
+                                     f"{MyLogger.hexstr(mfg_data[2:5])}) is temperature={measurement.temperatureC}°C, humidity={measurement.relHumidity}%")
+                        LOGGER.debug(f"{device.address}: Decoded battery data("
+                                     f"{hex(mfg_data[5])}) is {battery}%")
+
                         consumer(device.address, device.name,
                                  battery, measurement)
                     elif 0x8801 in advertising_data.manufacturer_data:
