@@ -51,6 +51,19 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(
             govee.expected_recorded_data_messages(60, 0, "H5179"), 16)
 
+    def test_dashboard_history_retry_delays_are_capped(self):
+        dashboard = govee.MeasurementDashboard()
+
+        async def schedule_retries():
+            return [
+                dashboard.schedule_history_retry("A4:C1:38:00:00:01")
+                for _ in range(10)
+            ]
+
+        self.assertEqual(
+            asyncio.run(schedule_retries()),
+            [1, 1, 2, 3, 5, 8, 13, 20, 20, 20])
+
     def test_sampled_recorded_data_ranges(self):
         self.assertEqual(
             govee.sampled_recorded_data_ranges(60, 0, 1), [(60, 0)])
@@ -60,6 +73,13 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(
             govee.sampled_recorded_data_ranges(62, 0, 15),
             [(62, 62), (47, 47), (32, 32), (17, 17), (2, 2), (0, 0)])
+
+    def test_graph_scale_uses_readable_ticks(self):
+        lower, upper, ticks = govee._graph_scale(20.1, 23.7, 8)
+
+        self.assertEqual((lower, upper), (20, 24))
+        self.assertEqual(
+            ticks, [(0, 24), (2, 23), (4, 22), (5, 21), (7, 20)])
 
     def test_dashboard_history_uses_sampled_requests_when_needed(self):
         dashboard = govee.MeasurementDashboard()
@@ -93,6 +113,98 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(
             dashboard.devices["A4:C1:38:00:00:01"].history_progress,
             "complete")
+
+    def test_dashboard_history_loads_only_requested_addresses(self):
+        dashboard = govee.MeasurementDashboard()
+        first_address = "A4:C1:38:00:00:01"
+        second_address = "A4:C1:38:00:00:02"
+        measurement = govee.Measurement(
+            govee.datetime.now(), 20.0, 50.0)
+        dashboard.add(first_address, "First", 90, measurement)
+        dashboard.add(second_address, "Second", 90, measurement)
+
+        clients = {}
+        for address in (first_address, second_address):
+            clients[address] = SimpleNamespace(
+                is_connected=True,
+                model="H5075",
+                connect=AsyncMock(),
+                disconnect=AsyncMock(),
+                requestDeviceName=AsyncMock(),
+                requestHumidityOffset=AsyncMock(),
+                requestTemperatureOffset=AsyncMock(),
+                requestRecordedData=AsyncMock(return_value=[]),
+            )
+
+        with patch.object(
+                govee, "GoveeThermometerHygrometer",
+                side_effect=lambda address: clients[address]):
+            asyncio.run(govee._load_dashboard_history(
+                dashboard, scope_minutes=60, addresses={second_address}))
+
+        self.assertEqual(
+            clients[first_address].requestRecordedData.await_count, 0)
+        self.assertEqual(
+            clients[second_address].requestRecordedData.await_count, 1)
+
+    def test_dashboard_history_timeout_schedules_retry(self):
+        dashboard = govee.MeasurementDashboard()
+        address = "A4:C1:38:00:00:01"
+        dashboard.add(
+            address, "Bedroom", 90,
+            govee.Measurement(govee.datetime.now(), 20.0, 50.0))
+        client = SimpleNamespace(
+            is_connected=True,
+            model="H5075",
+            connect=AsyncMock(),
+            disconnect=AsyncMock(),
+            requestDeviceName=AsyncMock(),
+            requestHumidityOffset=AsyncMock(),
+            requestTemperatureOffset=AsyncMock(),
+            requestRecordedData=AsyncMock(
+                side_effect=asyncio.TimeoutError("timed out")),
+        )
+
+        with patch.object(
+                govee, "GoveeThermometerHygrometer",
+                return_value=client):
+            asyncio.run(govee._load_dashboard_history(
+                dashboard, scope_minutes=60, addresses={address}))
+
+        self.assertEqual(dashboard.history_retry_attempts[address], 1)
+        self.assertIn(address, dashboard.history_retry_due)
+        self.assertEqual(
+            dashboard.devices[address].history_progress, "retry in 1m")
+
+    def test_dashboard_history_success_clears_retry_state(self):
+        dashboard = govee.MeasurementDashboard()
+        address = "A4:C1:38:00:00:01"
+        dashboard.add(
+            address, "Bedroom", 90,
+            govee.Measurement(govee.datetime.now(), 20.0, 50.0))
+        client = SimpleNamespace(
+            is_connected=True,
+            model="H5075",
+            connect=AsyncMock(),
+            disconnect=AsyncMock(),
+            requestDeviceName=AsyncMock(),
+            requestHumidityOffset=AsyncMock(),
+            requestTemperatureOffset=AsyncMock(),
+            requestRecordedData=AsyncMock(return_value=[]),
+        )
+
+        async def load_after_scheduling_retry():
+            dashboard.schedule_history_retry(address)
+            with patch.object(
+                    govee, "GoveeThermometerHygrometer",
+                    return_value=client):
+                await govee._load_dashboard_history(
+                    dashboard, scope_minutes=60, addresses={address})
+
+        asyncio.run(load_after_scheduling_retry())
+
+        self.assertNotIn(address, dashboard.history_retry_attempts)
+        self.assertNotIn(address, dashboard.history_retry_due)
 
     def test_dashboard_refreshes_graphs_when_measurements_arrive(self):
         dashboard = govee.MeasurementDashboard()

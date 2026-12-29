@@ -251,6 +251,7 @@ def parse_interval(value: str) -> int:
 
 MAX_HISTORY_DAYS = 20
 MAX_HISTORY_MINUTES = MAX_HISTORY_DAYS * 24 * 60
+HISTORY_RETRY_DELAYS_MINUTES = (1, 1, 2, 3, 5, 8, 13, 20)
 
 MEASUREMENT_SCOPES = (
     ("1m", 1),
@@ -338,6 +339,8 @@ class MeasurementDashboard:
         self.graph_width = 80
         self.sample_minutes = 1
         self.graph_dirty = True
+        self.history_retry_attempts = {}
+        self.history_retry_due = {}
 
     @property
     def scope_name(self) -> str:
@@ -386,6 +389,30 @@ class MeasurementDashboard:
         return any(
             not device.measurements or device.measurements[0].timestamp > cutoff
             for device in self.devices.values())
+
+    def schedule_history_retry(self, address: str) -> int:
+        attempt = self.history_retry_attempts.get(address, 0)
+        delay = HISTORY_RETRY_DELAYS_MINUTES[
+            min(attempt, len(HISTORY_RETRY_DELAYS_MINUTES) - 1)]
+        self.history_retry_attempts[address] = attempt + 1
+        self.history_retry_due[address] = (
+            asyncio.get_running_loop().time() + delay * 60)
+        return delay
+
+    def due_history_retries(self) -> 'set[str]':
+        now = asyncio.get_running_loop().time()
+        return {
+            address for address, due in self.history_retry_due.items()
+            if due <= now and address in self.devices
+        }
+
+    def clear_history_retry(self, address: str) -> None:
+        self.history_retry_attempts.pop(address, None)
+        self.history_retry_due.pop(address, None)
+
+    def reset_history_retries(self, addresses: 'set[str]') -> None:
+        for address in addresses:
+            self.clear_history_retry(address)
 
     def refresh_graphs(self) -> None:
         """Freeze one-minute averages until the next graph refresh."""
@@ -438,6 +465,41 @@ def _sample_values(values: 'list[float]', width: int) -> 'list[float]':
     return sampled
 
 
+def _graph_scale(minimum: float, maximum: float,
+                 plot_height: int) -> tuple[float, float, 'list[tuple[int, float]]']:
+    """Return rounded axis bounds and y-axis tick positions."""
+
+    if minimum == maximum:
+        minimum -= 1
+        maximum += 1
+    if plot_height <= 1:
+        return minimum, maximum, [(0, maximum)]
+
+    target_ticks = min(5, plot_height)
+    raw_step = (maximum - minimum) / (target_ticks - 1)
+    magnitude = 10 ** math.floor(math.log10(raw_step))
+    normalized = raw_step / magnitude
+    if normalized <= 1:
+        step = magnitude
+    elif normalized <= 2:
+        step = 2 * magnitude
+    elif normalized <= 5:
+        step = 5 * magnitude
+    else:
+        step = 10 * magnitude
+
+    lower = math.floor(minimum / step) * step
+    upper = math.ceil(maximum / step) * step
+    tick_count = round((upper - lower) / step) + 1
+    ticks = []
+    for index in range(tick_count):
+        value = upper - index * step
+        row = round((upper - value) / (upper - lower)
+                    * (plot_height - 1))
+        ticks.append((row, value))
+    return lower, upper, ticks
+
+
 def _draw_graph(screen, x: int, y: int, width: int, height: int,
                 title: str, metric: str, devices: 'list[DashboardDevice]',
                 cutoff: datetime, unit: str) -> None:
@@ -461,23 +523,26 @@ def _draw_graph(screen, x: int, y: int, width: int, height: int,
         _safe_addnstr(screen, y + 1, x, "waiting for measurements", width)
         return
 
-    minimum, maximum = min(points), max(points)
-    if minimum == maximum:
-        minimum -= 1
-        maximum += 1
-    plot_width = max(1, width - 10)
+    axis_width = 9
+    plot_width = max(1, width - axis_width * 2)
     plot_height = max(1, height - 3)
+    minimum, maximum, ticks = _graph_scale(
+        min(points), max(points), plot_height)
     canvas = [[" " for _ in range(plot_width)] for _ in range(plot_height)]
     for device, values in series:
         for index, value in enumerate(values):
             row = round((maximum - value) / (maximum - minimum)
                         * (plot_height - 1))
             canvas[row][min(index, plot_width - 1)] = "●"
+    scales = dict(ticks)
     for row, cells in enumerate(canvas):
-        scale = maximum if row == 0 else minimum if row == plot_height - 1 else ""
+        scale = scales.get(row, "")
         _safe_addnstr(
             screen, y + 1 + row, x,
             f"{scale:7.1f} " if scale != "" else "        ", 9)
+        _safe_addnstr(
+            screen, y + 1 + row, x + width - axis_width,
+            f"{scale:7.1f} " if scale != "" else "        ", axis_width)
         for column, cell in enumerate(cells):
             if cell == " ":
                 continue
@@ -588,11 +653,16 @@ def draw_dashboard(screen, dashboard: MeasurementDashboard, unit: str = "C") -> 
 
 
 async def _load_dashboard_history(dashboard: MeasurementDashboard,
-                                  scope_minutes: int = None) -> None:
+                                  scope_minutes: int = None,
+                                  addresses: 'set[str]' = None) -> None:
     """Load the selected scope from each discovered device."""
 
     scope_minutes = scope_minutes or dashboard.scope_minutes
     sample_minutes = max(1, dashboard.sample_minutes)
+    devices = [
+        device for device in dashboard.devices.values()
+        if addresses is None or device.address in addresses
+    ]
     dashboard.loading = True
     dashboard.history_error = None
     try:
@@ -648,10 +718,15 @@ async def _load_dashboard_history(dashboard: MeasurementDashboard,
                 measurements = aggregate_measurements(
                     measurements, interval_minutes=sample_minutes)
                 dashboard.merge_history(device.address, measurements)
+                dashboard.clear_history_retry(device.address)
                 device.history_progress = "complete"
             except Exception as error:
                 message = str(error) or type(error).__name__
-                device.history_progress = f"failed: {message[:28]}"
+                if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
+                    delay = dashboard.schedule_history_retry(device.address)
+                    device.history_progress = f"retry in {delay}m"
+                else:
+                    device.history_progress = f"failed: {message[:28]}"
                 dashboard.history_error = f"{device.address}: {message[:40]}"
             finally:
                 try:
@@ -660,7 +735,7 @@ async def _load_dashboard_history(dashboard: MeasurementDashboard,
                     dashboard.history_error = (
                         f"{device.address}: disconnect failed")
 
-        for device in list(dashboard.devices.values()):
+        for device in devices:
             await load(device)
         dashboard.refresh_graphs()
     finally:
@@ -685,9 +760,30 @@ async def _measure_dashboard(screen) -> None:
         unique=False, duration=0, consumer=consumer))
     try:
         last_history_scope = dashboard.scope_index
+        history_device_addresses = set()
         last_graph_minute = None
         history_task = None
         unit = "C"
+
+        async def start_history_load(addresses=None,
+                                     reset_retries: bool = False) -> None:
+            nonlocal history_task
+            if history_task and not history_task.done():
+                history_task.cancel()
+                await asyncio.gather(
+                    history_task, return_exceptions=True)
+            scan_task.cancel()
+            await asyncio.gather(scan_task, return_exceptions=True)
+            await asyncio.sleep(.2)
+            if addresses is None:
+                addresses = set(dashboard.devices)
+            if reset_retries:
+                dashboard.reset_history_retries(addresses)
+            history_device_addresses.update(addresses)
+            history_task = asyncio.create_task(
+                _load_dashboard_history(
+                    dashboard, dashboard.scope_minutes, addresses))
+
         while True:
             if history_task and history_task.done():
                 await asyncio.gather(history_task, return_exceptions=True)
@@ -712,17 +808,30 @@ async def _measure_dashboard(screen) -> None:
                 last_history_scope = dashboard.scope_index
                 dashboard.update_resolution(screen.getmaxyx()[1])
                 dashboard.refresh_graphs()
-                if dashboard.devices and dashboard.needs_history():
+                if dashboard.scope_minutes == 1:
+                    dashboard.reset_history_retries(
+                        set(dashboard.devices))
+                    dashboard.history_error = None
                     if history_task and not history_task.done():
                         history_task.cancel()
                         await asyncio.gather(
                             history_task, return_exceptions=True)
-                    scan_task.cancel()
-                    await asyncio.gather(scan_task, return_exceptions=True)
-                    await asyncio.sleep(.2)
-                    history_task = asyncio.create_task(
-                        _load_dashboard_history(
-                            dashboard, dashboard.scope_minutes))
+                        history_task = None
+                        scan_task = asyncio.create_task(
+                            GoveeThermometerHygrometer.scan(
+                                unique=False, duration=0,
+                                consumer=consumer))
+                elif dashboard.devices and dashboard.needs_history():
+                    await start_history_load(reset_retries=True)
+            elif (dashboard.scope_minutes > 1
+                  and history_task is None and dashboard.devices):
+                new_history_addresses = (
+                    set(dashboard.devices) - history_device_addresses)
+                retry_addresses = dashboard.due_history_retries()
+                if new_history_addresses and dashboard.needs_history():
+                    await start_history_load(new_history_addresses)
+                elif retry_addresses:
+                    await start_history_load(retry_addresses)
             current_minute = datetime.now().replace(second=0, microsecond=0)
             if current_minute != last_graph_minute or dashboard.graph_dirty:
                 last_graph_minute = current_minute
