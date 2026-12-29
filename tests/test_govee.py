@@ -429,6 +429,11 @@ class ModelTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def test_parses_optional_scan_period(self):
+        self.assertEqual(govee.arg_parse(["-s"]).scan, 20)
+        self.assertEqual(govee.arg_parse(["-s", "40"]).scan, 40)
+        self.assertEqual(govee.arg_parse(["--scan", "60"]).scan, 60)
+
     def test_parses_recent_historical_data_options(self):
         parsed = govee.arg_parse([
             "-a", "Bedroom", "--data", "--start", "6:00", "--end", "0:00",

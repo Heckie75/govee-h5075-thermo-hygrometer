@@ -69,7 +69,7 @@ tests in `tests/`. A checkout-local wrapper is available as
 ## Help
 ```
 $ govee-h5075 --help
-usage: govee-h5075 [-h] [-a ADDRESS] [-s] [-m] [--status] [-i]
+usage: govee-h5075 [-h] [-a ADDRESS] [-s [SECONDS]] [-m] [--status] [-i]
                    [--set-humidity-alarm "<on|off> <lower> <upper>"]
                    [--set-temperature-alarm "<on|off> <lower> <upper>"]
                    [--set-humidity-offset <offset>]
@@ -89,7 +89,7 @@ options:
   -h, --help            show this help message and exit
   -a, --address ADDRESS
                         device address or alias
-  -s, --scan            scan for devices for 20 seconds
+  -s, --scan [SECONDS]  scan for devices for SECONDS (default: 20)
   -m, --measure         capture measurements/advertisements from nearby
                         devices
   --status              request current temperature, humidity and battery
@@ -134,6 +134,11 @@ MAC-Address/Alias     Device name   Temperature  Dew point  Temperature  Dew poi
 A4:C1:38:68:41:23     GVH5075_4123  21.9°C       14.5°C     71.4°F       58.1°F     63.0%          12.2 g/m³      16.5 mbar       96%
 A4:C1:38:5A:20:A1     GVH5075_20A1  22.0°C       13.9°C     71.6°F       57.0°F     60.3%          11.7 g/m³      15.9 mbar       95%
  28 bluetooth devices seen
+```
+
+Specify a different scan duration in seconds:
+```
+$ govee-h5075 -s 40
 ```
 
 or even without any parameters:

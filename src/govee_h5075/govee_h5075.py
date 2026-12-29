@@ -1882,7 +1882,8 @@ def arg_parse(args: 'list[str]') -> dict:
 
     parser.add_argument('-a', '--address', help='device address or alias')
     parser.add_argument(
-        '-s', '--scan', help='scan for devices for 20 seconds', action='store_true')
+        '-s', '--scan', nargs='?', const=20, type=int, metavar='SECONDS',
+        help='scan for devices for SECONDS (default: 20)')
     parser.add_argument('-m', '--measure',
                         help='capture measurements/advertisements from nearby devices', action='store_true')
     parser.add_argument(
@@ -1923,7 +1924,7 @@ def arg_parse(args: 'list[str]') -> dict:
     return parsed
 
 
-def scan():
+def scan(duration: int = 20):
     """Scan for nearby sensors and print their current advertisements."""
 
     def stdout_consumer(address: str, name: str, battery: int, measurement: Measurement) -> None:
@@ -1939,7 +1940,7 @@ def scan():
 
     print("MAC-Address/Alias     Device name   Temperature  Dew point  Temperature  Dew point  Rel. humidity  Abs. humidity  Steam pressure  Battery", flush=True)
     asyncio.run(GoveeThermometerHygrometer.scan(
-        consumer=stdout_consumer, progress=progress))
+        consumer=stdout_consumer, duration=duration, progress=progress))
 
 
 def measure():
@@ -2159,8 +2160,8 @@ def main() -> int:
             if args.log:
                 LOGGER.level = MyLogger.NAMES.index(args.log)
 
-            if args.scan:
-                scan()
+            if args.scan is not None:
+                scan(duration=args.scan)
 
             elif args.measure:
                 measure()
