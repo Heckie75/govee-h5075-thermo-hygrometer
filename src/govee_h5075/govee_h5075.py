@@ -85,7 +85,7 @@ class Measurement():
         self.absHumidity: float = round(
             (216.7 * e) / (273.15 + self.temperatureC) * 10) / 10.0
 
-        z3 = 0.434292289 * math.log(z2)
+        z3 = 0.434292289 * math.log(max(z2, 1e-6))
         self.dewPointC: float = int((235 * z3) / (7.45 - z3) * 10) / 10.0
         self.steamPressure: float = int(e * 10) / 10.0
 
@@ -946,7 +946,7 @@ class MacAndSerial():
 class GoveeThermometerHygrometer(BleakClient):
     """BLE client for Govee H5074, H5075, H5104, H5105, H5108, and H5179 sensors."""
 
-    MAC_PREFIX = ["A4:C1:38:", "1C:9F:24:", "E7:76:41:"]
+    MAC_PREFIX = ["A4:C1:38:", "1C:9F:24:", "E7:76:41:", "D0:30:38:"]
     SUPPORTED_NAME_MARKERS = (
         "H5074", "H5075", "H5104", "H5105", "H5108", "5108", "H5179")
 

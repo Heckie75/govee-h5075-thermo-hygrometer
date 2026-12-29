@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import redirect_stderr
 from io import StringIO
+import math
 import re
 import struct
 import sys
@@ -241,6 +242,13 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(measurement.temperatureC, 19.5)
         self.assertEqual(measurement.relHumidity, 51.5)
 
+    def test_zero_humidity_produces_a_finite_dew_point(self):
+        measurement = govee.Measurement(
+            govee.datetime(2026, 1, 1), 0.0, 0.0)
+
+        self.assertEqual(measurement.relHumidity, 0.0)
+        self.assertTrue(math.isfinite(measurement.dewPointC))
+
 
 class PacketTests(unittest.TestCase):
     def setUp(self):
@@ -388,6 +396,9 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(
             govee.GoveeThermometerHygrometer.is_supported_scan_target(
                 "E7:76:41:12:34:56", "GV5108_3456"))
+        self.assertTrue(
+            govee.GoveeThermometerHygrometer.is_supported_scan_target(
+                "D0:30:38:36:6C:79", "Unknown"))
 
     def test_uuid_device_addresses_are_supported(self):
         address = "12345678-1234-5678-1234-567812345678"
