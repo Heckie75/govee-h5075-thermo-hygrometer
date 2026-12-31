@@ -1,3 +1,114 @@
+# Govee BLE protocol reference
+
+This document describes the BLE protocol used by the supported Govee
+thermometers and hygrometers. Values below are shown in hexadecimal unless
+noted otherwise. Every command packet is 20 bytes long; byte 20 is normally
+the XOR checksum of bytes 1-19.
+
+## Supported devices
+
+| Model | Protocol family | Advertisement manufacturer ID | History format |
+| --- | --- | --- | --- |
+| H5074 | H507* | `0xec88` | 6 records per notification |
+| H5075 | H507* | `0xec88` | 6 records per notification |
+| H5104 | H507* | `0x0001` | 6 records per notification |
+| H5105 | H507* | `0x0001` | 6 records per notification |
+| H5108 | H507* | `0x0001` | 6 records per notification |
+| H5179 | H5179 | `0x8801` | 4 records per notification |
+
+H5074, H5075, H5104, H5105, and H5108 use the same packed measurement and
+GATT command format. H5108 advertisements may contain `5108` without the
+leading `H` in the device name. H5179 uses a separate history request and
+record layout; do not decode it as an H507* device.
+
+The device name should be read before requesting history so the model can be
+selected. For H507* devices, history offsets are minutes in the past and the
+maximum supported range is 20 days (`28800` minutes). For H5179, the start
+and end values are minutes since `1970-01-01 00:00 UTC`.
+
+## GATT characteristics
+
+### Legacy / H507* characteristics
+
+| Purpose | UUID |
+| --- | --- |
+| Device information, configuration, and some measurements | `494e5445-4c4c-495f-524f-434b535f2011` |
+| Commands and command responses | `494e5445-4c4c-495f-524f-434b535f2012` |
+| Historical measurement notifications | `494e5445-4c4c-495f-524f-434b535f2013` |
+| Device name (standard BLE) | `00002a00-0000-1000-8000-00805f9b34fb` |
+
+The legacy UUIDs are also used for normal commands after an encrypted session
+has been established; encryption changes the packet payload, not the logical
+command IDs.
+
+### AES-capable characteristics
+
+Recent firmware exposes the following additional characteristics:
+
+| Purpose | UUID |
+| --- | --- |
+| Encrypted device data | `00010203-0405-0607-0809-0a0b0c0d2b12` |
+| AES authentication and encrypted commands | `00010203-0405-0607-0809-0a0b0c0d2b11` |
+| AES authentication responses / encrypted history data | `00010203-0405-0607-0809-0a0b0c0d2b10` |
+
+A device is treated as AES-enabled when the AES data characteristic is
+present. Subscribe to notifications before authenticating.
+
+## AES encryption and authentication
+
+The protocol uses AES-128-ECB for bytes 1-16 and RC4 for bytes 17-20 of each
+20-byte packet. Both operations use the same 16-byte key. Packets shorter than
+20 bytes must be padded with zero bytes before encryption. This is a transport
+encoding; command IDs, field offsets, and checksums remain those of the
+plaintext packet.
+
+The built-in authentication key is the 16-byte ASCII value:
+
+```text
+MakingLifeSmarte
+```
+
+Authentication is performed once per connection:
+
+1. Build a zero-padded 20-byte packet beginning with `e7 01`.
+2. Set byte 20 to the XOR of bytes 1-19 and encrypt with the built-in key.
+3. Write the encrypted packet to the AES command characteristic.
+4. Decrypt the response with the built-in key. It must begin with `e7 01` and
+   have a valid XOR checksum. Bytes 3-18 are the per-connection session key.
+5. Build and send the zero-padded `e7 02` packet with the built-in key and
+   wait for its response.
+6. Encrypt all subsequent command writes and notifications with the session
+   key. Decrypt incoming packets before interpreting command IDs or checksums.
+
+The session key is not a device-wide secret and must be renegotiated after
+each connection. Do not apply AES decryption to legacy advertisements; those
+are plaintext.
+
+## Advertisements and device discovery
+
+### H5074 and H5075 (`0xec88`)
+
+The manufacturer payload is:
+
+```text
+00 TT TT HH HH BB
+|        |     + battery percentage
+|        +----- packed temperature/humidity (3 bytes)
++-------------- manufacturer prefix
+```
+
+### H5104, H5105, and H5108 (`0x0001`)
+
+These models use the same packed temperature/humidity representation but
+advertise under manufacturer ID `0x0001`. Do not assume an `A4:C1:38:`
+address prefix; H5108 devices may use `E7:76:41:`.
+
+### H5179 (`0x8801`)
+
+H5179 advertisements use the model-specific H5179 record layout. Identify
+the model from the device name or manufacturer data before decoding the
+payload.
+
 # Request device information and configuration
 ```
 uuid: 494e5445-4c4c-495f-524f-434b535f2011
@@ -38,10 +149,10 @@ Notification handle = 0x0011 value: aa 06 f6 ff 00 00 00 00 00 00 00 00 00 00 00
 Characteristic value was written successfully
 ```
 
-Range is from -20.0% to 20% in steps of 0.1%
+Range is from -20.0% to 20.0% in steps of 0.1%.
 * min: 0xf830 (=63536) => 0xf830 - 2^16 = -2000 (-20.00%)
 * zero: 0x0000 => 0.0%
-* max: 0x012c => 300 (3.00°C)
+* max: 0x07d0 => 2000 (20.00%)
 
 ## Request current calibration for temperature (command aa07)
 ```
@@ -175,7 +286,8 @@ Characteristic value was written successfully
 ```
 
 ## request historical data 
-Max 20 days (or 28,800 seconds, 0x7080)
+For H5074, H5075, H5104, H5105, and H5108, the maximum range is 20 days
+(28,800 minutes, `0x7080`).
 
 ```
 [A4:C1:38:68:41:23][LE]> char-write-req 0x15 3301001500020000000000000000000000000035
@@ -240,6 +352,31 @@ Example code:
 
         return temperatureC, relHumidity
 ```
+
+### H5179 historical data
+
+H5179 uses the command `00 00`, followed by a little-endian 32-bit start
+timestamp and a little-endian 32-bit end timestamp. Both timestamps are
+minutes since `1970-01-01 00:00 UTC`:
+
+```text
+00 00 SS SS SS SS EE EE EE EE
+      +-----------+ +-----------+
+      start minute   end minute
+```
+
+Each notification contains a little-endian 32-bit timestamp followed by up to
+four four-byte records. A record contains a signed little-endian temperature
+in hundredths of a degree Celsius and an unsigned little-endian humidity in
+hundredths of a percent:
+
+```text
+TT TT HH HH
+```
+
+Unused records begin with `ff`. H5179 history is delivered on the command
+characteristic and does not use the H507* `33 01` request or three-byte
+packed-record decoder.
 
 
 # Measure in realtime
